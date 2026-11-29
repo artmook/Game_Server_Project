@@ -29,6 +29,7 @@ AI는 시드로 같은 위치에 배치하지만 이후 움직임은 PC마다 �
 */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
@@ -60,6 +61,12 @@ namespace GameServer
         [Header("Scenes (Local Player가 비어 있을 때 = 로비/게임 씬 분리)")]
         [SerializeField] private string lobbySceneName = "Lobby";
         [SerializeField] private string gameSceneName = "Game";
+        [SerializeField] private string farmSceneName = "Farm";
+        [SerializeField] private string citySceneName = "City";
+        private string loadingGameSceneName;
+        private Coroutine mapLoadRoutine;
+        private RandomMapTransition mapTransition;
+        public string SelectedGameSceneName => loadingGameSceneName;
 
         [Header("서버 열기 버튼")]
         [Tooltip("비워 두면 자동으로 찾는다. 못 찾을 때만 Server.exe(또는 Server 폴더·Server.csproj) 경로를 넣는다.\n" +
@@ -231,7 +238,11 @@ namespace GameServer
         }
 
         private void OnEnable() => SubscribeLocal();
-        private void OnDisable() => UnsubscribeLocal();
+        private void OnDisable()
+        {
+            UnsubscribeLocal();
+            if (Instance == this) CancelMapTransition();
+        }
 
         private void SubscribeLocal()
         {
@@ -277,6 +288,7 @@ namespace GameServer
             defaultLocalServerAuthoritative = localHealth.ServerAuthoritative;
             aiSync.Init(this, gameManager);
             sceneAttached = true;
+            CloseMapTransition();
             if (isActiveAndEnabled) SubscribeLocal();
 
             if (pendingStart != null)
@@ -309,20 +321,62 @@ namespace GameServer
         private const float GameSceneWaitLimit = 30f;
         private float waitStartedAt;
 
-        private void LoadGameScene()
+        private void LoadGameScene(int seed)
         {
+            if (waitingForGameScene) return;
+            loadingGameSceneName = RandomMapSelection.SceneForSeed(seed, gameSceneName, farmSceneName, citySceneName);
+            if (!Application.CanStreamedLevelBeLoaded(loadingGameSceneName))
+            {
+                Status = "선택된 맵을 불러올 수 없습니다: " + loadingGameSceneName;
+                Debug.LogError("[NET] " + Status + ". Build Profiles의 씬 목록을 확인해 주세요.");
+                pendingStart = null;
+                return; // Do not choose a local fallback: peers must enter the same map.
+            }
             waitingForGameScene = true;
             waitStartedAt = Time.realtimeSinceStartup;
+            mapLoadRoutine = StartCoroutine(ShowMapAndLoad(RandomMapSelection.IndexForSeed(seed)));
+        }
+
+        private IEnumerator ShowMapAndLoad(int selected)
+        {
+            mapTransition = RandomMapTransition.Show();
+            yield return mapTransition.Reveal(selected);
+            if (!waitingForGameScene) yield break;
             AsyncOperation op = null;
-            try { op = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(gameSceneName); }
+            try { op = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(loadingGameSceneName); }
             catch (Exception ex) { Debug.LogException(ex); }
             if (op == null)
             {
-                // Build Settings에 없으면 null이다. 무한히 기다리지 않게 그만 기다린다.
-                Debug.LogError($"[NET] '{gameSceneName}' 씬을 불러올 수 없습니다. File > Build Profiles(Build Settings)에 넣어 주세요.");
+                Status = "맵 로딩에 실패했습니다: " + loadingGameSceneName;
                 waitingForGameScene = false;
                 pendingStart = null;
+                CloseMapTransition();
+                mapLoadRoutine = null;
+                yield break;
             }
+            while (!op.isDone)
+            {
+                if (mapTransition != null) mapTransition.SetLoadingProgress(op.progress / .9f);
+                yield return null;
+            }
+            // AttachGameScene normally closes this first, before the gameplay introduction.
+            CloseMapTransition();
+            mapLoadRoutine = null;
+        }
+
+        private void CloseMapTransition()
+        {
+            if (mapTransition != null) mapTransition.Close();
+            mapTransition = null;
+        }
+
+        private void CancelMapTransition()
+        {
+            if (mapLoadRoutine != null) StopCoroutine(mapLoadRoutine);
+            mapLoadRoutine = null;
+            CloseMapTransition();
+            waitingForGameScene = false;
+            pendingStart = null;
         }
 
         private void LoadLobbyScene()
@@ -369,9 +423,8 @@ namespace GameServer
             // GameScene에 GameSceneContext가 없으면 영영 기다리게 되므로 일정 시간 뒤 포기한다.
             if (waitingForGameScene && Time.realtimeSinceStartup - waitStartedAt > GameSceneWaitLimit)
             {
-                Debug.LogError($"[NET] '{gameSceneName}'에 GameSceneContext가 없어 게임을 시작하지 못했습니다.");
-                waitingForGameScene = false;
-                pendingStart = null;
+                Debug.LogError($"[NET] '{loadingGameSceneName}'에 GameSceneContext가 없어 게임을 시작하지 못했습니다.");
+                CancelMapTransition();
             }
 
             // 씬 분리 모드: 게임이 끝나 결과를 확인했거나(ConfirmResult) 게임 중 퇴장·연결 끊김이면 로비로 돌아간다.
@@ -401,6 +454,7 @@ namespace GameServer
         private void OnDestroy()
         {
             if (Instance != this) return;   // 지워지는 복제본은 살아 있는 인스턴스의 연결·마우스 규칙을 건드리지 않는다.
+            CancelMapTransition();
             Instance = null;
             UnsubscribeLocal();
             CursorController.CanLock = null;
@@ -602,7 +656,7 @@ namespace GameServer
                     {
                         // 로비 씬: GameScene을 불러온 뒤(AttachGameScene) 이 메시지를 다시 처리한다.
                         pendingStart = message;
-                        LoadGameScene();
+                        LoadGameScene(ParseInt(p[5]));
                         return;
                     }
                     LastGameId = gameId;

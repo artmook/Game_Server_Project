@@ -11,6 +11,12 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Game.unity
     guid: 99c9720ab356a0642a771bea13969a05
+  - enabled: 1
+    path: Assets/Scenes/Farm.unity
+    guid: ed2738e0809c6e048aab74b543da4dfa
+  - enabled: 1
+    path: Assets/Scenes/City.unity
+    guid: 204b1262b04cc5b4391fdc7e6ca9a74a
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   m_UseUCBPForAssetBundles: 0

@@ -2221,6 +2221,8 @@ MonoBehaviour:
   showDebugLobby: 0
   lobbySceneName: Lobby
   gameSceneName: Game
+  farmSceneName: Farm
+  citySceneName: City
   localServerPath: 
 --- !u!4 &867829267
 Transform:
