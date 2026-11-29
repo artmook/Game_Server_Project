@@ -48,8 +48,18 @@ internal static partial class NetworkTests
         {
             foreach (Peer peer in values) await peer.ExpectAsync(expected);
         }
-        // 게임을 시작하고 STARTED를 모두 받은 뒤 (게임번호, 술래, 도망자 ID 오름차순)을 돌려준다.
+        // 게임을 시작하고 STARTED를 모두 받은 뒤, 모두 READY를 보내 GO까지 받는다.
         async Task<(int Game, Peer Tagger, Peer[] Runners, string Started)> Start(Peer starter, params Peer[] players)
+        {
+            var started = await StartNoReady(starter, players);
+            foreach (Peer p in players) await p.Connection.SendAsync("GAME|READY");
+            await All($"SERVER|GAME|GO|{started.Game}", players); // 마지막 READY에서 한 번만 보낸다.
+            foreach (Peer p in players) await p.Connection.SendAsync("GAME|PLAY"); // 시작 연출 끝("Start!"), 처음 것부터 시간을 센다
+            await Quiet(players);
+            return started;
+        }
+        // 게임을 시작하고 STARTED를 모두 받은 뒤 (게임번호, 술래, 도망자 ID 오름차순)을 돌려준다.
+        async Task<(int Game, Peer Tagger, Peer[] Runners, string Started)> StartNoReady(Peer starter, params Peer[] players)
         {
             await starter.Connection.SendAsync("GAME|START");
             string line = await starter.ReadAsync() ?? "";
@@ -84,7 +94,22 @@ internal static partial class NetworkTests
 
             await Expect(b, "ROOM|JOIN|1", "SERVER|ROOM|JOINED|1");
             await Expect(c, "ROOM|JOIN|1", "SERVER|ROOM|JOINED|1");
+
+            // 역할 희망: b는 술래, c는 도망자, a는 기본(무작위) → 술래는 반드시 b
+            await b.Connection.SendAsync("ROOM|ROLE|TAGGER");
+            await All($"SERVER|ROOM|ROLE|1|{b.Id}|TAGGER", a, b, c);
+            await c.Connection.SendAsync("ROOM|ROLE|RUNNER");
+            await All($"SERVER|ROOM|ROLE|1|{c.Id}|RUNNER", a, b, c);
+            await Expect(a, "ROOM|ROLES", $"SERVER|ROOM|ROLES|1|{a.Id}:RANDOM,{b.Id}:TAGGER,{c.Id}:RUNNER");
+            foreach (string bad in new[] { "ROOM|ROLE|", "ROOM|ROLE|tagger", "ROOM|ROLE|TAGGER|1" })
+                await Expect(a, bad, "SERVER|ROOM|ERROR|INVALID_ROLE");
+            await Expect(outsider, "ROOM|ROLE|TAGGER", "SERVER|ROOM|ERROR|NOT_IN_ROOM");
+            await Expect(outsider, "ROOM|ROLES", "SERVER|ROOM|ERROR|NOT_IN_ROOM");
+            await Quiet(a, b, c);
+            pass("역할 희망(ROOM|ROLE) 방 전원 통지 / ROLES 목록 / 잘못된 역할·미소속 거부");
+
             var (game1, tagger, runners, started) = await Start(a, a, b, c);
+            Check(tagger == b, $"술래 희망자(b)가 술래가 아님: {started}");
             string[] fields = started.Split('|');
             Check(started.StartsWith("SERVER|GAME|STARTED|1|"), $"시작 통지 방 번호 오류: {started}");
             Check(int.Parse(fields[5]) > 0, "AI 시드 오류");
@@ -257,12 +282,34 @@ internal static partial class NetworkTests
             await Quiet(runners3);
             pass("게임 중 술래 FIN 종료 → OUT 통지 / RUNNER 승리");
 
-            var (game4, tagger4, runners4, _) = await Start(runners3[0], runners3);
+            // 준비 동기화: 한 명만 READY를 보내면 GO가 오지 않고, 그동안 잡기·미션은 NOT_READY, 시간도 흐르지 않는다.
+            var (game4, tagger4, runners4, _) = await StartNoReady(runners3[0], runners3);
             Peer last = runners4[0];
-            await tagger4.Connection.SendAsync("GAME|MOVE|0|0|0|0|0");
+            await tagger4.Connection.SendAsync("GAME|MOVE|0|0|0|0|0"); // 이동은 준비 전에도 중계한다.
             await last.ExpectAsync($"SERVER|GAME|MOVE|{tagger4.Id}|0|0|0|0|0");
             await last.Connection.SendAsync("GAME|MOVE|1|0|0|0|0");
             await tagger4.ExpectAsync($"SERVER|GAME|MOVE|{last.Id}|1|0|0|0|0");
+            await Expect(tagger4, $"GAME|ATTACK|{last.Id}", "SERVER|GAME|ERROR|NOT_READY");
+            await Expect(last, "GAME|MISSION", "SERVER|GAME|ERROR|NOT_READY");
+            await tagger4.Connection.SendAsync("GAME|READY");
+            await tagger4.Connection.SendAsync("GAME|READY"); // 중복 READY는 무시
+            clock.Advance(TimeSpan.FromSeconds(14));
+            await rooms.TickClockAsync();
+            await Quiet(tagger4, last);
+            clock.Advance(TimeSpan.FromSeconds(1)); // 15초: 나머지가 READY를 안 보내도 시작
+            await rooms.TickClockAsync();
+            await All($"SERVER|GAME|GO|{game4}", tagger4, last);
+            await last.Connection.SendAsync("GAME|READY"); // GO 뒤의 READY는 무시
+            clock.Advance(TimeSpan.FromSeconds(10));
+            await rooms.TickClockAsync();
+            await Quiet(tagger4, last); // 시작 연출(미션 추첨·카운트다운) 동안에는 시간이 흐르지 않는다.
+            await tagger4.Connection.SendAsync("GAME|PLAY"); // "Start!"
+            await last.Connection.SendAsync("GAME|PLAY");    // 두 번째 PLAY는 무시
+            await Quiet(tagger4, last); // PLAY가 처리된 뒤에 시계를 돌린다.
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await rooms.TickClockAsync();
+            await All($"SERVER|GAME|TIME|{game4}|299", tagger4, last); // 제한시간은 "Start!"부터 센다.
+            pass("READY 동기화: 전원 준비 전 GO 없음·잡기/미션 거부 / 15초 뒤 자동 GO / 연출 뒤 PLAY부터 제한시간");
             await tagger4.Connection.SendAsync($"GAME|ATTACK|{last.Id}");
             await last.ExpectAsync($"SERVER|GAME|ATTACK|{tagger4.Id}");
             await All($"SERVER|GAME|KILL|{game4}|{tagger4.Id}|{last.Id}|1", tagger4, last);
@@ -270,7 +317,17 @@ internal static partial class NetworkTests
             await Quiet(tagger4, last);
             pass("모든 도망자 잡힘 → TAGGER 승리 END / 방 대기 상태 복귀");
 
-            var (game5, _, _, _) = await Start(tagger4, tagger4, last);
+            // PLAY를 보내지 않는 예전 클라이언트: GO 20초 뒤에는 시간을 센다.
+            var (game5, _, _, _) = await StartNoReady(tagger4, tagger4, last);
+            await tagger4.Connection.SendAsync("GAME|READY");
+            await last.Connection.SendAsync("GAME|READY");
+            await All($"SERVER|GAME|GO|{game5}", tagger4, last);
+            clock.Advance(TimeSpan.FromSeconds(20));
+            await rooms.TickClockAsync();
+            await Quiet(tagger4, last);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await rooms.TickClockAsync();
+            await All($"SERVER|GAME|TIME|{game5}|299", tagger4, last);
             stopping.Cancel();
             await running.WaitAsync(TestTimeout);
             await rooms.WaitForNoticesAsync().WaitAsync(TestTimeout);

@@ -83,6 +83,8 @@ SAY는 별도 성공 ACK 없이 송신자를 포함한 같은 방 수신자에�
 | `ROOM\|LEAVE` | `SERVER\|ROOM\|LEFT\|1` |
 | `ROOM\|MEMBERS` | `SERVER\|ROOM\|MEMBERS\|1\|1,2,3` |
 | `ROOM\|SAY\|안녕\|팀원` | `SERVER\|ROOM\|MESSAGE\|1\|2\|안녕\|팀원` |
+| `ROOM\|ROLE\|TAGGER` (또는 `RUNNER`, `RANDOM`) | 방 전원에게 `SERVER\|ROOM\|ROLE\|1\|2\|TAGGER` |
+| `ROOM\|ROLES` | `SERVER\|ROOM\|ROLES\|1\|1:RANDOM,2:TAGGER` |
 
 방 ID는 서버가 부여하는 양의 int이며 삭제 후 재사용하지 않습니다(동일 관리자 기준).
 생성자는 자동 입장합니다. 한 클라이언트는 하나의 방에만 소속되며 생성자 포함 최대 4명입니다.
@@ -104,6 +106,7 @@ MEMBERS의 ID는 오름차순이며 쉼표로 구분합니다. MESSAGE는 방 ID
 | `ROOM_NOT_FOUND` | 없는 방 |
 | `ROOM_FULL` | 생성자 포함 4명 정원 도달 |
 | `NOT_IN_ROOM` | 미입장 상태의 LEAVE/MEMBERS/SAY |
+| `INVALID_ROLE` | ROLE 값이 `TAGGER`/`RUNNER`/`RANDOM`이 아님 |
 | `EMPTY_MESSAGE` | SAY의 빈 본문 또는 공백만 있는 본문 |
 
 JOIN은 ID 형식 → 기존 소속 → 방 존재 → 게임 진행 → 정원 순서로 검사합니다.
@@ -132,6 +135,8 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | `GAME\|AI\|{번호:x:y:z:회전:속도:기절,...}` | AI 호스트만 허용(잡힌 뒤에도 가능), 형식 검사 → `SERVER\|GAME\|AI\|{게임번호}\|{묶음}` | 송신자 제외 |
 | `GAME\|AISTUN\|{AI번호}` | 술래만 허용 → `SERVER\|GAME\|AISTUN\|{게임번호}\|{AI번호}` | 송신자 제외 |
 | (게임 중 AI 호스트가 나감) | `SERVER\|GAME\|AIHOST\|{게임번호}\|{새 호스트ID}` | 남은 방 멤버 |
+| `GAME\|READY` | 게임 씬 준비 완료. 남은 플레이어 전원이 보내면(또는 시작 15초 뒤) → `SERVER\|GAME\|GO\|{게임번호}` | 방 전원 |
+| `GAME\|PLAY` | 시작 연출이 끝남("Start!"). 처음 받은 PLAY부터 제한시간을 센다(없으면 GO 20초 뒤). 응답 없음 | - |
 | (서버 시계, 남은 초가 바뀔 때) | `SERVER\|GAME\|TIME\|{게임번호}\|{남은 초}` | 방 전원 |
 | (게임 중 LEAVE·접속 종료) | `SERVER\|GAME\|OUT\|{게임번호}\|{ID}\|{남은 수}` | 남은 방 멤버 |
 | (승패 결정) | `SERVER\|GAME\|END\|{게임번호}\|{승자ID}\|{RUNNER 또는 TAGGER}\|{이유}` 후 방은 대기 상태 | 방 전원 |
@@ -144,6 +149,10 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 - AI 동기화는 호스트 권한 방식입니다. 게임에 남은 가장 작은 ID가 AI 호스트이며, 호스트만 AI를 움직여 초당 10회
   위치 묶음을 보냅니다. 서버는 AI를 계산하지 않고 송신자와 형식(숫자·`.`·`-`·`:`·`,`, 4000자 이하)만 검사해 중계합니다.
   AI 번호는 시드로 같은 순서로 만든 AI의 인덱스(0~999)입니다.
+- 술래 선정: `ROOM|ROLE`의 희망을 봅니다. 술래 희망자 중 무작위 → 없으면 무작위 선택자 중 → 그것도 없으면 전체 중 무작위.
+  희망은 방을 나가면 지워지고 기본은 `RANDOM`입니다.
+- 준비 동기화: STARTED 뒤 GO 전까지는 잡기·미션 완료를 `NOT_READY`로 거부하고 시간도 흐르지 않습니다.
+  제한시간 300초는 GO 뒤 시작 연출(미션 추첨·카운트다운)이 끝난 PLAY부터 셉니다. 이동·AI 위치는 GO 전에도 중계합니다.
 - 미션 내용 자체는 클라이언트가 판정합니다. 서버는 완료 상태(플레이어별 1회)와 승패만 관리합니다.
 
 - 숫자는 `CultureInfo.InvariantCulture`로 보냅니다(소수점 `.`, 공백·쉼표 불가). 회전은 0 이상 360 미만으로 바꿔 중계합니다.
@@ -172,6 +181,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | `NOT_RUNNER` | 술래의 MISSION |
 | `ALREADY_DONE` | 이미 미션 완료를 보낸 도망자의 MISSION |
 | `NOT_AI_HOST` | AI 호스트가 아닌 사람의 AI 위치 묶음 |
+| `NOT_READY` | GO 전의 ATTACK·MISSION |
 | `NOT_ALLOWED` | DIE (술래잡기에서 사용하지 않음) |
 | `INVALID_TARGET` | 자기 자신, 게임에 없는 ID, 이미 죽은 대상 (공격 동작은 중계·쿨타임 소모) |
 | `OUT_OF_RANGE` | 거리 초과 또는 위치 미보고 (공격 동작은 중계·쿨타임 소모) |
@@ -215,6 +225,7 @@ C 게임 로직은 RoomManager의 partial 파일(RoomManager.Game.cs)이며 `GAM
 C 게임 검사(GameTests.cs)는 술래잡기 규칙(서버 술래 지정, 술래만 잡기, 미션 완료, 제한시간, 승패 4종)에 맞춰 고쳤습니다.
 2026-11-26, .NET SDK 10.0.403: 기존 23개 + 게임 10개 = `ALL PASS (33)` (5회 반복 모두 통과).
 AI 동기화(AI/AISTUN/AIHOST) 검사를 추가해 게임 검사는 11개, 전체 34개입니다.
+역할 희망(ROLE/ROLES)과 준비 동기화(READY/GO) 검사를 추가해 게임 검사는 13개, 전체 36개입니다.
 
 ## 제한과 미검증 범위
 

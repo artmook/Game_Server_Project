@@ -17,6 +17,10 @@ RoomManager.Game (C 게임 로직)
 6. AI 동기화(호스트 권한): 게임에 남은 가장 작은 ID가 AI 호스트이다(STARTED 끝, 바뀌면 AIHOST로 알림).
    호스트만 GAME|AI로 AI 위치 묶음을 보낼 수 있고 서버는 나머지에게 중계한다.
    술래가 AI를 때리면 GAME|AISTUN|번호를 보내고, 서버가 다른 사람에게 알려 모든 화면에서 기절시킨다.
+7. 준비 동기화: STARTED 뒤 각 클라이언트가 게임 씬을 다 불러오면 GAME|READY를 보낸다. 모두 준비되면(또는 15초가 지나면)
+   SERVER|GAME|GO를 보내고 모두 시작 연출을 튼다. GO 전에는 잡기·미션 완료를 받지 않는다(NOT_READY).
+   연출이 끝나 "Start!"가 뜨면 클라이언트가 GAME|PLAY를 보내고, 서버는 처음 받은 PLAY부터 5분을 센다(없으면 GO 20초 뒤).
+8. 술래 희망: 대기실에서 ROOM|ROLE로 고른 희망(TAGGER/RUNNER/RANDOM)을 보고 술래를 뽑는다(PickTaggerLocked).
 
 AI는 각 클라이언트가 시드로 같은 위치에 배치한 뒤 자기 화면에서만 움직인다.
 서버는 AI 위치를 모르므로 플레이어끼리의 공격만 판정한다.
@@ -40,6 +44,8 @@ public sealed partial class RoomManager
     public const double MaxReportedSpeed = 20.0;
     public static readonly TimeSpan GameTimeLimit = TimeSpan.FromMinutes(5); // 잡아도 늘지 않는다.
     public static readonly TimeSpan ClockInterval = TimeSpan.FromMilliseconds(200);
+    public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(15);   // 이 시간 안에 모두 READY가 안 오면 그냥 시작
+    public static readonly TimeSpan IntroTimeout = TimeSpan.FromSeconds(20);   // GO 뒤 이 시간 안에 PLAY가 없으면 그냥 센다
     public const int MaxAiIndex = 999;
     public const int MaxAiPayload = 4000;            // 입력 4096바이트 안 (명령 접두사 포함)
     public const string RunnerTeam = "RUNNER";
@@ -56,7 +62,12 @@ public sealed partial class RoomManager
     {
         public int Number { get; } = number;
         public int TaggerId { get; } = taggerId;
-        public long StartedAt { get; } = startedAt;
+        public long CreatedAt { get; } = startedAt;
+        public long StartedAt { get; set; } = startedAt;   // GO 순간. 제한시간은 여기서부터 센다.
+        public bool Go { get; set; }                       // 모두 준비(READY)되어 GO를 보냈다.
+        public bool ClockStarted { get; set; }             // 시작 연출이 끝나("Start!") 제한시간을 세는 중
+        public long GoAt { get; set; }
+        public HashSet<int> Ready { get; } = new();
         public int LastSentSeconds { get; set; } = (int)GameTimeLimit.TotalSeconds; // STARTED가 처음 값을 알린다.
         public int AiHostId { get; set; }   // AI를 계산해 위치를 보내는 클라이언트 (게임에 남은 가장 작은 ID)
         public HashSet<int> Alive { get; } = new();
@@ -82,7 +93,7 @@ public sealed partial class RoomManager
         int args = parts.Length - 2;
         bool validShape = command switch
         {
-            "START" or "JUMP" or "DIE" or "MISSION" => args == 0,
+            "START" or "JUMP" or "DIE" or "MISSION" or "READY" or "PLAY" => args == 0,
             "MOVE" => args == 5,
             "AI" or "AISTUN" => args == 1,
             "ACTION" => args == 1,
@@ -99,6 +110,21 @@ public sealed partial class RoomManager
         // AI 위치는 잡힌 플레이어도 호스트라면 계속 보낸다. 그래서 생존 검사보다 먼저 처리한다.
         if (command == "AI") return RelayAiLocked(clientId, parts[2], game, members);
         if (!game.Alive.Contains(clientId)) return Error("DEAD");
+        if (command == "PLAY")
+        {
+            // 시작 연출이 끝났다("Start!"). 처음 받은 PLAY부터 제한시간을 센다. 모두 GO에 맞춰 연출을 시작하므로 거의 같은 순간이다.
+            if (game.Go && !game.ClockStarted) StartClockLocked(game);
+            return [];
+        }
+        if (command == "READY")
+        {
+            // 게임 씬을 다 불러왔다. 모두 준비되면 GO를 보내고 그때부터 제한시간을 센다.
+            var result = new List<Outgoing>();
+            if (!game.Go && game.Ready.Add(clientId)) TryGoLocked(game, members.ToArray(), result);
+            return result;
+        }
+        // 모두 준비되기 전(시작 연출 전)에는 잡기·미션 완료를 받지 않는다.
+        if (!game.Go && command is "ATTACK" or "MISSION") return Error("NOT_READY");
 
         PlayerState self = game.Players[clientId];
         int[] others = members.Where(id => id != clientId).ToArray();
@@ -204,7 +230,7 @@ public sealed partial class RoomManager
 
         int[] ids = members.Order().ToArray();
         // 술래는 서버가 뽑는다. 모든 클라이언트는 STARTED의 술래 ID를 그대로 쓴다.
-        int tagger = ids[Random.Shared.Next(ids.Length)];
+        int tagger = PickTaggerLocked(ids);
         var game = new RoomGame(checked(++nextGameNumber), tagger, time.GetTimestamp());
         int[] spawns = Enumerable.Range(0, ids.Length).ToArray();
         Random.Shared.Shuffle(spawns);
@@ -277,6 +303,41 @@ public sealed partial class RoomManager
         }
         // 게임이 계속되는데 AI 호스트가 나갔으면 다음 사람에게 넘긴다.
         if (hostLeft && games.ContainsKey(roomId)) ReassignAiHostLocked(game, everyone, outgoing);
+        // 준비를 기다리던 중 나간 사람이 있으면 남은 사람만으로 다시 확인한다.
+        if (games.ContainsKey(roomId) && !game.Go) TryGoLocked(game, everyone, outgoing);
+    }
+
+    // 술래 희망자가 있으면 그중에서, 없으면 무작위 선택자 중에서, 그것도 없으면 전체에서 무작위로 뽑는다.
+    private int PickTaggerLocked(int[] ids)
+    {
+        int[] Pick(string role) => ids.Where(id => RoleOf(id) == role).ToArray();
+        int[] pool = Pick(TaggerRole);
+        if (pool.Length == 0) pool = Pick(RandomRole);
+        if (pool.Length == 0) pool = ids;
+        return pool[Random.Shared.Next(pool.Length)];
+    }
+
+    // 게임에 남은 모든 플레이어가 준비되었으면 GO를 보낸다.
+    private void TryGoLocked(RoomGame game, int[] everyone, List<Outgoing> outgoing)
+    {
+        if (game.Go || game.Players.Keys.Any(id => !game.Ready.Contains(id))) return;
+        GoLocked(game, everyone, outgoing);
+    }
+
+    private void GoLocked(RoomGame game, int[] everyone, List<Outgoing> outgoing)
+    {
+        game.Go = true;
+        game.GoAt = time.GetTimestamp();
+        game.LastSentSeconds = (int)GameTimeLimit.TotalSeconds;
+        if (everyone.Length > 0) outgoing.Add(new($"SERVER|GAME|GO|{game.Number}", everyone));
+    }
+
+    // 제한시간은 시작 연출(미션 추첨·카운트다운)이 끝난 "Start!"부터 센다.
+    private void StartClockLocked(RoomGame game)
+    {
+        game.ClockStarted = true;
+        game.StartedAt = time.GetTimestamp();
+        game.LastSentSeconds = (int)GameTimeLimit.TotalSeconds;
     }
 
     // 승패 판정. 끝났으면 SERVER|GAME|END|{게임번호}|{승자ID}|{승리 팀}|{이유}를 붙이고 방을 대기 상태로 돌린다.
@@ -343,6 +404,19 @@ public sealed partial class RoomManager
             long now = time.GetTimestamp();
             foreach ((int roomId, RoomGame game) in games.ToArray())
             {
+                if (!game.Go)
+                {
+                    // 준비 신호를 안 보내는 클라이언트(예전 버전·로딩 실패)가 있어도 일정 시간 뒤에는 시작한다.
+                    if (time.GetElapsedTime(game.CreatedAt, now) >= ReadyTimeout)
+                        GoLocked(game, rooms[roomId].ToArray(), outgoing);
+                    continue;
+                }
+                if (!game.ClockStarted)
+                {
+                    // PLAY를 보내지 않는 클라이언트(예전 버전)여도 연출 시간이 지나면 센다.
+                    if (time.GetElapsedTime(game.GoAt, now) >= IntroTimeout) StartClockLocked(game);
+                    continue;
+                }
                 TimeSpan left = GameTimeLimit - time.GetElapsedTime(game.StartedAt, now);
                 int seconds = left <= TimeSpan.Zero ? 0 : (int)Math.Ceiling(left.TotalSeconds);
                 if (seconds == game.LastSentSeconds && seconds > 0) continue;

@@ -8,6 +8,8 @@ RoomManager
 3. 같은 방의 수신자 스냅샷에 메시지를 전달한다.
 4. 연결 종료 시 소속과 빈 방을 동기적으로 정리한다.
 5. GAME| 명령은 같은 잠금 안에서 RoomManager.Game.cs(C 게임 로직)로 분배한다.
+6. 역할 희망: ROOM|ROLE|{TAGGER|RUNNER|RANDOM}으로 다음 게임의 희망을 정하고 방 전원에게 알린다.
+   ROOM|ROLES로 방 멤버 전체의 희망 목록을 받는다. 방을 나가면 희망은 지워진다(기본 RANDOM).
 */
 
 using System.Globalization;
@@ -22,6 +24,13 @@ public sealed partial class RoomManager
     private readonly Dictionary<int, int> memberships = new();
     private int nextRoomId;
     public const int MaxMembers = 4;
+
+    // 역할 희망 (기본은 무작위). 방을 나가면 지운다.
+    public const string TaggerRole = "TAGGER";
+    public const string RunnerRole = "RUNNER";
+    public const string RandomRole = "RANDOM";
+    private readonly Dictionary<int, string> rolePrefs = new();
+    private string RoleOf(int clientId) => rolePrefs.TryGetValue(clientId, out string? role) ? role : RandomRole;
 
     // 잠금 안에서 결정한 송신 내용이다. 실제 전송은 잠금 밖에서 순서대로 한다.
     private readonly record struct Outgoing(string Message, int[] Recipients);
@@ -94,6 +103,21 @@ public sealed partial class RoomManager
             if (!joined) return Error("NOT_IN_ROOM");
             return Reply($"SERVER|ROOM|MEMBERS|{roomId}|{string.Join(",", rooms[roomId].Order())}");
         }
+        if (message.StartsWith("ROOM|ROLE|", StringComparison.Ordinal))
+        {
+            // 다음 게임의 역할 희망. 술래는 게임 시작 때 희망자 중에서 서버가 뽑는다.
+            string role = message[10..];
+            if (role is not (TaggerRole or RunnerRole or RandomRole)) return Error("INVALID_ROLE");
+            if (!joined) return Error("NOT_IN_ROOM");
+            if (role == RandomRole) rolePrefs.Remove(clientId); else rolePrefs[clientId] = role;
+            return [new($"SERVER|ROOM|ROLE|{roomId}|{clientId}|{role}", rooms[roomId].ToArray())];
+        }
+        if (message == "ROOM|ROLES")
+        {
+            if (!joined) return Error("NOT_IN_ROOM");
+            string list = string.Join(",", rooms[roomId].Order().Select(id => $"{id}:{RoleOf(id)}"));
+            return Reply($"SERVER|ROOM|ROLES|{roomId}|{list}");
+        }
         if (message.StartsWith("ROOM|SAY|", StringComparison.Ordinal))
         {
             string body = message[9..];
@@ -119,6 +143,7 @@ public sealed partial class RoomManager
     private void RemoveLocked(int clientId, List<Outgoing> outgoing)
     {
         if (!memberships.Remove(clientId, out int roomId)) return;
+        rolePrefs.Remove(clientId);
         HashSet<int> members = rooms[roomId];
         members.Remove(clientId);
         LeaveGameLocked(roomId, clientId, members, outgoing);
