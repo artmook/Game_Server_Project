@@ -6,7 +6,7 @@ NetworkAISync (AI 위치 동기화, 호스트 권한)
 1. 서버가 정한 AI 호스트(게임에 남은 가장 작은 ID) 한 명만 AI를 실제로 움직인다(NavAIInputSource).
    호스트는 초당 10회 모든 AI의 위치·방향·속도·기절 여부를 한 메시지로 묶어 보낸다.
    GAME|AI|번호:x:y:z:회전:속도:기절(0/1),번호:...
-2. 나머지 클라이언트의 AI는 꼭두각시이다. NavAIInputSource를 끄고 RemoteCommandSource로 바꿔,
+2. 나머지 클라이언트의 AI는 꼭두각시이다. NavAIInputSource를 끄고 AIPuppetSource로 바꿔(속도를 예측해 멈춤 없이 따라감),
    받은 위치로 걸어가게(멀면 순간이동) 해서 기존 이동·애니메이션 코드를 그대로 쓴다.
 3. AI 번호는 GameManager.ActiveAI의 인덱스이다. 모든 클라이언트가 같은 시드·같은 순서로 AI를 만든다.
 4. 기절: 술래가 AI를 때리면 자기 화면에서 바로 쓰러뜨리고 GAME|AISTUN|번호를 보낸다.
@@ -104,13 +104,13 @@ namespace GameServer
         }
 
         // 꼭두각시: 받은 위치로만 움직인다.
-        private static RemoteCommandSource MakePuppet(Character ai)
+        private static AIPuppetSource MakePuppet(Character ai)
         {
             if (ai.TryGetComponent(out NavAIInputSource nav) && nav.enabled)
                 nav.enabled = false;   // OnDisable이 NavMeshAgent를 끈다.
-            if (!ai.TryGetComponent(out RemoteCommandSource source))
+            if (!ai.TryGetComponent(out AIPuppetSource source))
             {
-                source = ai.gameObject.AddComponent<RemoteCommandSource>();
+                source = ai.gameObject.AddComponent<AIPuppetSource>();
                 source.ResetSource();
             }
             ai.SetCommandSource(source);
@@ -164,7 +164,7 @@ namespace GameServer
                     !TryFloat(v[4], out float rotation) || !TryFloat(v[5], out float speed)) continue;
                 bool stunned = v[6] == "1";
 
-                RemoteCommandSource source = MakePuppet(ai);
+                AIPuppetSource source = MakePuppet(ai);
                 if (stunned)
                 {
                     if (ai.IsAlive) KnockDown(index, ai);

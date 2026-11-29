@@ -23,6 +23,7 @@ namespace GameServer
             {
                 network.PlayerKilled += HandlePlayerKilled;
                 network.MissionReported += HandleMissionReported;
+                network.TaggerHitAI += HandleTaggerHitAI;
             }
             if (survivors == null) return;
             survivors.RemainingPlayersChanged += view.SetRemainingPlayers;
@@ -36,18 +37,25 @@ namespace GameServer
             {
                 network.PlayerKilled -= HandlePlayerKilled;
                 network.MissionReported -= HandleMissionReported;
+                network.TaggerHitAI -= HandleTaggerHitAI;
             }
             if (survivors == null) return;
             survivors.RemainingPlayersChanged -= view.SetRemainingPlayers;
         }
 
-        // 서버 KILL 알림(킬 로그). 내가 잡은 경우는 HandleAnyDied가 이미 띄우므로 나머지 사람에게만 띄운다.
+        // 서버 KILL 알림(킬 로그): "술래 → 도망자". 술래 본인을 포함해 모두에게 같은 줄을 띄운다.
         // 잡아도 시간이나 보상은 늘지 않는다(서버 규칙).
         private void HandlePlayerKilled(int attacker, int target, int remaining)
         {
-            if (attacker == 0 || attacker == network.MyId) return;
-            string runner = target == network.MyId ? "나" : network.GetNickname(target);
-            view.ShowFeed(view.CatchText(network.GetNickname(attacker), runner));
+            if (attacker == 0) return;
+            view.ShowKillLog(network.GetNickname(attacker), network.GetNickname(target), targetIsAI: false);
+        }
+
+        // 다른 화면의 술래가 AI를 때렸다(서버 AISTUN): "술래 → AI"
+        private void HandleTaggerHitAI()
+        {
+            if (network.TaggerId == 0 || network.TaggerId == network.MyId) return;   // 내가 술래면 HandleAnyDied가 띄운다
+            view.ShowKillLog(network.GetNickname(network.TaggerId), "AI", targetIsAI: true);
         }
 
         private void HandleMissionReported(int id, int done, int runners)
@@ -56,12 +64,21 @@ namespace GameServer
             view.ShowFeed($"{who} 미션을 모두 완료했습니다. <color=#FFFFFFAA>({done}/{runners})</color>");
         }
 
-        // 내 캐릭터(술래)가 처치했을 때만 처치 알림을 띄운다. (도망자는 공격 피해가 없어서 처치할 수 없다.)
-        // AI·원격 플레이어 모두 해당된다. 원격 플레이어는 서버 KILL이 공격자를 내 캐릭터로 알려 줄 때 뜬다.
+        // 내 캐릭터(술래)가 처치했을 때 킬 로그를 띄운다: "내 이름 → AI" / "내 이름 → 플레이어".
+        // 서버 게임에서 플레이어를 잡은 경우는 서버 KILL(HandlePlayerKilled)이 모두에게 띄우므로 여기서는 AI만 띄운다.
         private void HandleAnyDied(CharacterHealth victim, HitInfo hit)
         {
             if (player == null || hit.Attacker != player.gameObject || victim.gameObject == player.gameObject) return;
-            view.ShowKill(DisplayName(victim));
+            bool isAI = !victim.CompareTag("Player");
+            bool online = network != null && network.InGame;
+            if (online && !isAI) return;
+            view.ShowKillLog(MyName(), isAI ? "AI" : DisplayName(victim), isAI);
+        }
+
+        private string MyName()
+        {
+            if (network != null && network.InGame) return network.GetNickname(network.MyId);
+            return survivors != null && player != null ? survivors.GetDisplayName(player).Replace(" (술래)", "") : "나";
         }
 
         private string DisplayName(CharacterHealth victim)

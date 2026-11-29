@@ -52,7 +52,7 @@ namespace GameServer
         private static void EnsureCreated()
         {
             if (FindFirstObjectByType<GameStatusView>() != null) return;
-            var network = FindFirstObjectByType<NetworkGameManager>();
+            var network = NetworkGameManager.Instance != null ? NetworkGameManager.Instance : FindFirstObjectByType<NetworkGameManager>();
             if (network == null) return;
             var go = new GameObject("GameStatusView (Runtime)");
             go.AddComponent<GameStatusView>().network = network;
@@ -60,6 +60,7 @@ namespace GameServer
 
         private void Awake()
         {
+            if (NetworkGameManager.Instance != null) network = NetworkGameManager.Instance;
             if (network == null) network = FindFirstObjectByType<NetworkGameManager>();
             font = FindSceneFont();
             BuildUI();

@@ -17,6 +17,11 @@ NetworkGameManager (초안)
     ResultPending이 켜져 대기실을 가린다.
 
 11. AI: 서버가 정한 AI 호스트만 AI를 움직이고 위치를 보낸다. 나머지는 그 위치를 따른다(NetworkAISync).
+12. 씬 분리: LobbyScene에 있을 때(인스펙터의 Local Player가 비어 있음) 씬이 바뀌어도 살아 있는다(DontDestroyOnLoad).
+    - 로비에서 STARTED를 받으면 GameScene을 불러오고, 그동안 서버 메시지를 꺼내지 않고 큐에 둔다(순서 보존).
+    - GameScene의 GameSceneContext가 내 캐릭터·GameManager 등을 넘겨주면(AttachGameScene) 그때 STARTED를 처리한다.
+    - 게임이 끝나 결과를 확인했거나(ConfirmResult) 게임 중 퇴장·연결 끊김이면 LobbyScene으로 돌아간다.
+    - 예전처럼 한 씬에 모두 있고 Local Player가 연결되어 있으면 씬을 바꾸지 않고 기존과 똑같이 동작한다.
 
 플레이어 생사는 서버가 판정한다. 원격 플레이어와 내 캐릭터 모두 로컬 피격으로 죽지 않고 서버 KILL로만 죽는다.
 (술래의 공격만 도망자를 잡는다. 게임 중에는 내 캐릭터도 ServerAuthoritative로 둔다.)
@@ -51,6 +56,57 @@ namespace GameServer
         [Header("Sync")]
         [SerializeField] private float moveSendInterval = 0.1f;
         [SerializeField] private bool showDebugLobby = true;
+
+        [Header("Scenes (Local Player가 비어 있을 때 = 로비/게임 씬 분리)")]
+        [SerializeField] private string lobbySceneName = "Lobby";
+        [SerializeField] private string gameSceneName = "Game";
+
+        [Header("서버 열기 버튼")]
+        [Tooltip("비워 두면 자동으로 찾는다. 못 찾을 때만 Server.exe(또는 Server 폴더·Server.csproj) 경로를 넣는다.\n" +
+                 "Unity 프로젝트 폴더 기준 상대 경로도 된다(예: ../../Server/Game_Server_Project/Server).")]
+        [SerializeField] private string localServerPath = "";
+        public string LocalServerPath => localServerPath;
+
+        // 씬이 바뀌어도 하나만 살아 있는 인스턴스. 로비 씬을 다시 불러와 생긴 복제본은 Awake에서 지운다.
+        public static NetworkGameManager Instance { get; private set; }
+
+        private bool useSceneFlow;          // true: 로비/게임 씬 분리 모드
+        private bool sceneAttached;         // GameScene의 캐릭터·매니저가 연결되어 있다.
+        private bool waitingForGameScene;   // STARTED를 받고 GameScene이 준비되기를 기다리는 중
+        private bool loadingLobby;
+        private string pendingStart;        // GameScene이 준비되면 처리할 STARTED
+
+        public bool IsGameSceneAttached => sceneAttached;
+        public string Host => host;
+        public int Port => port;
+
+        // ───────────── 준비 동기화 (READY → GO) ─────────────
+        private const float GoFallbackSeconds = 20f;   // 서버 READY 대기(15초)보다 조금 길게
+        private float goWaitStartedAt;
+        public bool WaitingForGo { get; private set; }   // 다른 플레이어가 게임 씬을 다 불러오기를 기다리는 중
+
+        // ───────────── 역할 희망 (TAGGER / RUNNER / RANDOM) ─────────────
+        public const string TaggerRole = "TAGGER";
+        public const string RunnerRole = "RUNNER";
+        public const string RandomRole = "RANDOM";
+        private const string RoleKey = "rolePreference";
+        private readonly Dictionary<int, string> rolePrefs = new Dictionary<int, string>();
+        private string preferredRole = RandomRole;
+
+        public string MyRolePreference => preferredRole;
+        public string GetRolePreference(int id) => rolePrefs.TryGetValue(id, out string r) ? r : RandomRole;
+
+        // 다음 게임의 역할 희망을 정한다. 술래는 게임 시작 때 서버가 희망자 중에서 뽑는다. 다음 실행에도 기억한다.
+        public void SetRolePreference(string role)
+        {
+            if (role != TaggerRole && role != RunnerRole && role != RandomRole) return;
+            preferredRole = role;
+            PlayerPrefs.SetString(RoleKey, role);
+            if (RoomId != 0) Send($"ROOM|ROLE|{role}");
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetOnPlay() => Instance = null;   // 도메인 리로드를 꺼도 이전 플레이 값이 남지 않게
 
         private sealed class RemotePlayer
         {
@@ -91,6 +147,7 @@ namespace GameServer
         public event Action<int> RemainingTimeChanged;   // 서버가 알려 준 남은 시간(초)
         public event Action<int, int, int> MissionReported; // 미션을 모두 끝낸 도망자, 완료한 생존 도망자 수, 생존 도망자 수
         public event Action<GameResult> GameResultReceived; // 서버 END의 승리 팀
+        public event Action TaggerHitAI;                    // 다른 화면의 술래가 AI를 때림(서버 AISTUN) — 킬 로그용
 
         // ───────────── 제한시간·미션·결과 ─────────────
         public const string RunnerTeam = "RUNNER";
@@ -143,32 +200,144 @@ namespace GameServer
 
         private void Awake()
         {
+            // 로비 씬을 다시 불러오면 씬에 있던 복제본이 또 생긴다. 이미 살아 있는 인스턴스를 쓰고 복제본은 지운다.
+            if (Instance != null && Instance != this)
+            {
+                enabled = false;   // Start(재접속)·OnEnable이 실행되지 않게
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+
             // 창이 포커스를 잃어도 멈추지 않게 한다. 꺼져 있으면 서버 메시지 처리·시작 연출·이동 보고가
             // 모두 멈춰, 다른 창을 보는 동안 이 클라이언트만 게임이 멈춘 것처럼 된다.
             Application.runInBackground = true;
-            localHealth = localPlayer.GetComponent<CharacterHealth>();
-            localMotor = localPlayer.GetComponent<CharacterMove>();
-            localCombat = localPlayer.GetComponent<CharacterCombat>();
-            defaultLocalServerAuthoritative = localHealth.ServerAuthoritative;
             if (!TryGetComponent(out aiSync)) aiSync = gameObject.AddComponent<NetworkAISync>();
-            aiSync.Init(this, gameManager);
-            if (survivors == null) survivors = FindFirstObjectByType<SurvivorCounter>();
+            if (!TryGetComponent(out LocalServerLauncher _)) gameObject.AddComponent<LocalServerLauncher>();
+            preferredRole = PlayerPrefs.GetString(RoleKey, RandomRole);
+            if (preferredRole != TaggerRole && preferredRole != RunnerRole) preferredRole = RandomRole;
+
+            // Local Player가 연결되어 있으면 예전처럼 한 씬에서 동작한다. 비어 있으면 로비 씬에서 시작한 것이다.
+            useSceneFlow = localPlayer == null;
+            if (useSceneFlow)
+            {
+                if (transform.parent != null) transform.SetParent(null);   // DontDestroyOnLoad는 루트 오브젝트만 된다.
+                DontDestroyOnLoad(gameObject);
+            }
+            else
+            {
+                AttachGameScene(gameManager, localPlayer, remotePlayerPrefab, remoteRoot, survivors);
+            }
         }
 
-        private void OnEnable()
+        private void OnEnable() => SubscribeLocal();
+        private void OnDisable() => UnsubscribeLocal();
+
+        private void SubscribeLocal()
         {
+            if (!sceneAttached) return;
+            UnsubscribeLocal();   // 두 번 구독하지 않게
             localHealth.Died += HandleLocalDied;
             localCombat.AttackPerformed += HandleLocalAttack;
             localCombat.TargetHit += HandleLocalTargetHit;
             localMotor.Jumped += HandleLocalJump;
         }
 
-        private void OnDisable()
+        private void UnsubscribeLocal()
         {
-            localHealth.Died -= HandleLocalDied;
-            localCombat.AttackPerformed -= HandleLocalAttack;
-            localCombat.TargetHit -= HandleLocalTargetHit;
-            localMotor.Jumped -= HandleLocalJump;
+            if (localHealth != null) localHealth.Died -= HandleLocalDied;
+            if (localCombat != null)
+            {
+                localCombat.AttackPerformed -= HandleLocalAttack;
+                localCombat.TargetHit -= HandleLocalTargetHit;
+            }
+            if (localMotor != null) localMotor.Jumped -= HandleLocalJump;
+        }
+
+        // ───────────── 씬 연결 (GameSceneContext가 부른다) ─────────────
+
+        // GameScene의 내 캐릭터·매니저를 연결한다. 기다리던 STARTED가 있으면 바로 게임을 시작한다.
+        public void AttachGameScene(GameManager manager, Character player, Character remotePrefab,
+                                    Transform remoteParent, SurvivorCounter survivorCounter)
+        {
+            if (player == null || manager == null)
+            {
+                Debug.LogError("[NET] GameScene 연결 실패: GameManager 또는 내 캐릭터가 없습니다.");
+                return;
+            }
+            UnsubscribeLocal();
+            gameManager = manager;
+            localPlayer = player;
+            if (remotePrefab != null) remotePlayerPrefab = remotePrefab;
+            remoteRoot = remoteParent;
+            survivors = survivorCounter != null ? survivorCounter : FindFirstObjectByType<SurvivorCounter>();
+            localHealth = localPlayer.GetComponent<CharacterHealth>();
+            localMotor = localPlayer.GetComponent<CharacterMove>();
+            localCombat = localPlayer.GetComponent<CharacterCombat>();
+            defaultLocalServerAuthoritative = localHealth.ServerAuthoritative;
+            aiSync.Init(this, gameManager);
+            sceneAttached = true;
+            if (isActiveAndEnabled) SubscribeLocal();
+
+            if (pendingStart != null)
+            {
+                string start = pendingStart;
+                pendingStart = null;
+                waitingForGameScene = false;
+                HandleMessage(start);   // 큐에 남은 다음 메시지들은 다음 Update부터 순서대로 처리한다.
+            }
+            waitingForGameScene = false;
+        }
+
+        // GameScene이 내려갈 때 부른다. 사라질 오브젝트를 붙잡고 있지 않게 모두 놓는다.
+        public void DetachGameScene()
+        {
+            if (!sceneAttached) return;
+            if (InGame) CleanupGame();   // 정상 흐름에서는 이미 정리되어 있다.
+            UnsubscribeLocal();
+            sceneAttached = false;
+            gameManager = null;
+            localPlayer = null;
+            remoteRoot = null;
+            survivors = null;
+            localHealth = null;
+            localMotor = null;
+            localCombat = null;
+            aiSync.Init(this, null);
+        }
+
+        private const float GameSceneWaitLimit = 30f;
+        private float waitStartedAt;
+
+        private void LoadGameScene()
+        {
+            waitingForGameScene = true;
+            waitStartedAt = Time.realtimeSinceStartup;
+            AsyncOperation op = null;
+            try { op = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(gameSceneName); }
+            catch (Exception ex) { Debug.LogException(ex); }
+            if (op == null)
+            {
+                // Build Settings에 없으면 null이다. 무한히 기다리지 않게 그만 기다린다.
+                Debug.LogError($"[NET] '{gameSceneName}' 씬을 불러올 수 없습니다. File > Build Profiles(Build Settings)에 넣어 주세요.");
+                waitingForGameScene = false;
+                pendingStart = null;
+            }
+        }
+
+        private void LoadLobbyScene()
+        {
+            loadingLobby = true;
+            CursorController.Unlock();   // 게임 중 퇴장·연결 끊김이어도 로비에서 바로 버튼을 누를 수 있게
+            AsyncOperation op = null;
+            try { op = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(lobbySceneName); }
+            catch (Exception ex) { Debug.LogException(ex); }
+            if (op == null)
+            {
+                Debug.LogError($"[NET] '{lobbySceneName}' 씬을 불러올 수 없습니다. File > Build Profiles(Build Settings)에 넣어 주세요.");
+                return;   // loadingLobby를 그대로 두어 매 프레임 다시 시도하지 않는다.
+            }
+            op.completed += _ => loadingLobby = false;
         }
 
         private void Start()
@@ -187,13 +356,29 @@ namespace GameServer
 
         private void Update()
         {
+            // GameScene을 불러오는 동안에는 메시지를 꺼내지 않는다. 큐에 순서대로 남아 있다가 연결 후 처리된다.
             if (connection != null)
             {
-                while (connection != null && connection.TryDequeue(out ConnectionEvent e))
+                while (connection != null && !waitingForGameScene && connection.TryDequeue(out ConnectionEvent e))
                     HandleConnectionEvent(e);
             }
 
-            if (InGame && localHealth.IsAlive)
+            // GO를 보내지 않는 예전 서버여도 멈춰 있지 않게 일정 시간 뒤 시작한다.
+            if (WaitingForGo && Time.realtimeSinceStartup - goWaitStartedAt > GoFallbackSeconds) BeginGameplay();
+
+            // GameScene에 GameSceneContext가 없으면 영영 기다리게 되므로 일정 시간 뒤 포기한다.
+            if (waitingForGameScene && Time.realtimeSinceStartup - waitStartedAt > GameSceneWaitLimit)
+            {
+                Debug.LogError($"[NET] '{gameSceneName}'에 GameSceneContext가 없어 게임을 시작하지 못했습니다.");
+                waitingForGameScene = false;
+                pendingStart = null;
+            }
+
+            // 씬 분리 모드: 게임이 끝나 결과를 확인했거나(ConfirmResult) 게임 중 퇴장·연결 끊김이면 로비로 돌아간다.
+            if (useSceneFlow && sceneAttached && !InGame && !ResultPending && !waitingForGameScene && !loadingLobby)
+                LoadLobbyScene();
+
+            if (InGame && localHealth != null && localHealth.IsAlive)
             {
                 moveTimer -= Time.deltaTime;
                 if (moveTimer <= 0f)
@@ -209,16 +394,22 @@ namespace GameServer
         {
             if (!attackPending) return;
             attackPending = false;
-            if (!InGame || !localHealth.IsAlive) return;
+            if (!InGame || localHealth == null || !localHealth.IsAlive) return;
             Send(attackTarget > 0 ? $"GAME|ATTACK|{attackTarget}" : "GAME|ATTACK");
         }
 
         private void OnDestroy()
         {
+            if (Instance != this) return;   // 지워지는 복제본은 살아 있는 인스턴스의 연결·마우스 규칙을 건드리지 않는다.
+            Instance = null;
+            UnsubscribeLocal();
             CursorController.CanLock = null;
             connection?.Dispose();
         }
-        private void OnApplicationQuit() => connection?.Dispose();
+        private void OnApplicationQuit()
+        {
+            if (Instance == this || Instance == null) connection?.Dispose();
+        }
 
         // ───────────── 요청 API (UI 버튼에서 호출) ─────────────
 
@@ -241,7 +432,7 @@ namespace GameServer
         // 내 미션을 모두 끝냈다고 서버에 알린다. 게임마다 한 번만 보낸다. 승패는 서버가 정한다.
         public void ReportMissionsCleared()
         {
-            if (!InGame || missionReported || MyId == TaggerId || !localHealth.IsAlive) return;
+            if (!InGame || missionReported || MyId == TaggerId || localHealth == null || !localHealth.IsAlive) return;
             missionReported = Send("GAME|MISSION");
         }
 
@@ -330,7 +521,23 @@ namespace GameServer
                     AddLog($"방 {RoomId} 입장");
                     AnnounceNickname();
                     RequestMembers(); // 서버는 입장을 다른 멤버에게 알리지 않으므로 바로 목록을 받는다.
+                    if (preferredRole != RandomRole) Send($"ROOM|ROLE|{preferredRole}"); // 고른 역할 희망을 새 방에도 적용
+                    Send("ROOM|ROLES");
                     break;
+                case "ROLE": // SERVER|ROOM|ROLE|방|ID|역할
+                    if (ParseInt(p[3]) != RoomId) return;
+                    rolePrefs[ParseInt(p[4])] = p[5];
+                    break;
+                case "ROLES": // SERVER|ROOM|ROLES|방|ID:역할,...
+                {
+                    if (ParseInt(p[3]) != RoomId) return;
+                    foreach (string item in p[4].Split(','))
+                    {
+                        string[] pair = item.Split(':');
+                        if (pair.Length == 2) rolePrefs[ParseInt(pair[0])] = pair[1];
+                    }
+                    break;
+                }
                 case "MEMBERS": // SERVER|ROOM|MEMBERS|방|1,2,3
                 {
                     if (ParseInt(p[3]) != RoomId) return; // 나가기 전에 요청한 목록
@@ -346,7 +553,11 @@ namespace GameServer
                     // 나간 사람의 방장 표시는 지운다. 닉네임은 남겨 둔다(먼저 도착한 새 멤버의 이름일 수 있다).
                     hostClaims.RemoveWhere(id => Array.IndexOf(members, id) < 0);
                     RecomputeHost();
-                    if (newcomer) AnnounceNickname(); // 새로 온 사람이 내 이름을 받게 다시 알린다.
+                    if (newcomer)
+                    {
+                        AnnounceNickname(); // 새로 온 사람이 내 이름을 받게 다시 알린다.
+                        Send("ROOM|ROLES"); // 새로 온 사람의 역할 희망(기본 무작위)도 받는다.
+                    }
                     break;
                 }
                 case "MESSAGE": // SERVER|ROOM|MESSAGE|방|보낸사람|본문(| 포함 가능)
@@ -387,6 +598,13 @@ namespace GameServer
                 {
                     int gameId = ParseInt(p[4]);
                     if (gameId <= LastGameId) return; // 이미 지나간 게임
+                    if (useSceneFlow && !sceneAttached)
+                    {
+                        // 로비 씬: GameScene을 불러온 뒤(AttachGameScene) 이 메시지를 다시 처리한다.
+                        pendingStart = message;
+                        LoadGameScene();
+                        return;
+                    }
                     LastGameId = gameId;
                     int tagger = p.Length > 7 ? ParseInt(p[7]) : 0;
                     int timeLimit = p.Length > 8 ? ParseInt(p[8]) : -1;
@@ -401,11 +619,16 @@ namespace GameServer
                 case "AISTUN": // SERVER|GAME|AISTUN|게임번호|AI번호
                     if (ParseInt(p[3]) != CurrentGameId) return;
                     aiSync.ApplyRemoteStun(ParseInt(p[4]));
+                    TaggerHitAI?.Invoke();
                     break;
                 case "AIHOST": // SERVER|GAME|AIHOST|게임번호|새 호스트 ID
                     if (ParseInt(p[3]) != CurrentGameId) return;
                     aiSync.SetHost(ParseInt(p[4]));
                     AddLog($"AI 호스트 변경: {GetNickname(ParseInt(p[4]))}");
+                    break;
+                case "GO": // SERVER|GAME|GO|게임번호 — 모두 준비됨, 지금부터 시작
+                    if (ParseInt(p[3]) != CurrentGameId) return;
+                    BeginGameplay();
                     break;
                 case "TIME": // SERVER|GAME|TIME|게임번호|남은 초
                     if (ParseInt(p[3]) != CurrentGameId) return;
@@ -530,8 +753,32 @@ namespace GameServer
 
             moveTimer = 0f; // 시작 위치를 바로 보고해야 서버가 공격 거리를 판정할 수 있다.
             attackPending = false;
-            AddLog($"게임 {gameId} 시작 ({entries.Count}명)");
-            GameStarted?.Invoke(gameId);
+            AddLog($"게임 {gameId} 준비 ({entries.Count}명)");
+
+            // 준비 동기화: 다 불러왔다고 서버에 알리고, 모두 준비되어 GO가 오면 시작 연출(GameStarted)을 튼다.
+            // 그동안은 조작을 막아 둔다. (GO를 모르는 예전 서버면 GoFallbackSeconds 뒤에 그냥 시작한다)
+            WaitingForGo = true;
+            goWaitStartedAt = Time.realtimeSinceStartup;
+            GameFlow.ControlsLocked = true;
+            Send("GAME|READY");
+        }
+
+        // 시작 연출이 끝나 "Start!"가 떴다. 서버는 이때부터 제한시간을 센다(게임당 한 번).
+        public void ReportGameplayStarted()
+        {
+            if (!InGame || WaitingForGo || playReported) return;
+            playReported = Send("GAME|PLAY");
+        }
+
+        private bool playReported;
+
+        private void BeginGameplay()
+        {
+            playReported = false;
+            if (!WaitingForGo) return;
+            WaitingForGo = false;
+            AddLog($"게임 {CurrentGameId} 시작");
+            GameStarted?.Invoke(CurrentGameId);
         }
 
         private void CreateRemote(int id, Vector3 position, Quaternion rotation)
@@ -602,6 +849,7 @@ namespace GameServer
             aiSync.EndGame();   // AI를 원래(NavAIInputSource)대로 돌린 뒤 풀에 반납한다.
             gameManager.End_Game();
             CurrentGameId = 0;
+            WaitingForGo = false;
             TaggerId = 0;
             gamePlayers.Clear();
             attackPending = false;
@@ -659,6 +907,7 @@ namespace GameServer
             members = Array.Empty<int>();
             nicknames.Clear();
             hostClaims.Clear();
+            rolePrefs.Clear();
             createdRoom = false;
             HostId = 0;
         }

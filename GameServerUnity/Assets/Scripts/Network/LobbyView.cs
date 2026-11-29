@@ -71,6 +71,8 @@ namespace GameServer
 
         private void Awake()
         {
+            // 씬이 바뀌어도 살아 있는 NetworkGameManager를 쓴다. (로비 씬을 다시 열면 씬에 있던 복제본은 지워진다)
+            if (NetworkGameManager.Instance != null) network = NetworkGameManager.Instance;
             if (network == null) network = FindFirstObjectByType<NetworkGameManager>();
             nicknameInput.characterLimit = NetworkGameManager.MaxNicknameLength;
             nicknameInput.text = PlayerPrefs.GetString(NicknameKey, "");
@@ -83,10 +85,102 @@ namespace GameServer
             leaveButton.onClick.AddListener(() => { ClearError(); network.LeaveRoom(); });
             ClearError();
             roleGroup.alpha = 0f;
+            BuildServerButton();
+            BuildRoleButtons();
         }
+
+        // ───────────── 서버 열기 버튼 (접속 화면) ─────────────
+        // 씬을 고치지 않도록 "다시 접속" 버튼을 복사해 바로 아래에 둔다. 모양은 기존 버튼과 같다.
+
+        private void BuildServerButton()
+        {
+            if (reconnectButton == null) return;
+            Button serverButton = CloneButton(reconnectButton, "ServerButton", "서버 열기");
+            serverButton.transform.SetSiblingIndex(reconnectButton.transform.GetSiblingIndex() + 1);
+            serverButton.onClick.AddListener(() =>
+            {
+                ClearError();
+                if (network == null || !network.TryGetComponent(out LocalServerLauncher launcher)) return;
+                launcher.StatusChanged -= ShowError;
+                launcher.StatusChanged += ShowError;
+                launcher.LaunchAndConnect(network);
+            });
+        }
+
+        // ───────────── 역할 희망 버튼 (방 화면) ─────────────
+        // 술래 희망 / 도망자 희망 / 무작위. 술래는 게임 시작 때 서버가 희망자 중에서 뽑는다.
+
+        private readonly (string role, string label)[] roleChoices =
+        {
+            (NetworkGameManager.TaggerRole, "술래 희망"),
+            (NetworkGameManager.RunnerRole, "도망자 희망"),
+            (NetworkGameManager.RandomRole, "무작위"),
+        };
+        private Button[] roleButtons = new Button[0];
+        private Color roleButtonColor = Color.white;
+
+        private void BuildRoleButtons()
+        {
+            if (copyButton == null || roomPanel == null || membersText == null) return;
+            var row = new GameObject("RoleRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+            row.transform.SetParent(roomPanel.transform, false);
+            row.transform.SetSiblingIndex(membersText.transform.GetSiblingIndex() + 1);
+            row.GetComponent<LayoutElement>().preferredHeight = 48f;
+            var layout = row.GetComponent<HorizontalLayoutGroup>();
+            layout.spacing = 10f;
+            layout.childAlignment = TextAnchor.MiddleCenter;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = layout.childForceExpandHeight = true;
+
+            roleButtons = new Button[roleChoices.Length];
+            for (int i = 0; i < roleChoices.Length; i++)
+            {
+                string role = roleChoices[i].role;
+                Button b = CloneButton(copyButton, "Role_" + role, roleChoices[i].label);
+                b.transform.SetParent(row.transform, false);
+                if (!b.TryGetComponent(out LayoutElement le)) le = b.gameObject.AddComponent<LayoutElement>();
+                le.flexibleWidth = 1f;
+                le.preferredWidth = -1f;
+                b.onClick.AddListener(() => { ClearError(); network?.SetRolePreference(role); });
+                roleButtons[i] = b;
+            }
+            if (roleButtons[0].targetGraphic != null) roleButtonColor = roleButtons[0].targetGraphic.color;
+        }
+
+        // 고른 역할 버튼만 강조색으로 칠한다.
+        private void RefreshRoleButtons()
+        {
+            if (network == null) return;
+            Color accent = ColorUtility.TryParseHtmlString(AccentHex, out Color c) ? c : roleButtonColor;
+            for (int i = 0; i < roleButtons.Length; i++)
+            {
+                if (roleButtons[i] == null || roleButtons[i].targetGraphic == null) continue;
+                bool selected = roleChoices[i].role == network.MyRolePreference;
+                roleButtons[i].targetGraphic.color = selected ? accent : roleButtonColor;
+            }
+        }
+
+        private Button CloneButton(Button source, string name, string label)
+        {
+            GameObject go = Instantiate(source.gameObject, source.transform.parent);
+            go.name = name;
+            Button button = go.GetComponent<Button>();
+            button.onClick.RemoveAllListeners();
+            TMP_Text text = go.GetComponentInChildren<TMP_Text>(true);
+            if (text != null) text.text = label;
+            return button;
+        }
+
+        private static string RoleTag(string role) => role switch
+        {
+            NetworkGameManager.TaggerRole => $" <size=80%><color={TaggerHex}>[술래 희망]</color></size>",
+            NetworkGameManager.RunnerRole => $" <size=80%><color={AccentHex}>[도망자 희망]</color></size>",
+            _ => " <size=80%><color=#FFFFFF88>[무작위]</color></size>",
+        };
 
         private void OnEnable()
         {
+            if (network == null) return;   // GameScene 단독 테스트: 서버가 없으므로 대기실을 쓰지 않는다.
             network.RequestFailed += HandleError;
             network.GameStarted += HandleGameStarted;
             network.GameEnded += HandleGameEnded;
@@ -94,6 +188,7 @@ namespace GameServer
 
         private void OnDisable()
         {
+            if (network == null) return;
             network.RequestFailed -= HandleError;
             network.GameStarted -= HandleGameStarted;
             network.GameEnded -= HandleGameEnded;
@@ -101,6 +196,14 @@ namespace GameServer
 
         private void Update()
         {
+            if (network == null)
+            {
+                // 단독 테스트에서는 대기실 화면을 숨긴다(역할 안내 배너도 쓰지 않는다).
+                group.alpha = 0f;
+                group.blocksRaycasts = group.interactable = false;
+                return;
+            }
+
             // 게임 결과 화면을 보는 동안에는 숨기고, 결과 확인 버튼을 누르면 방 화면으로 돌아온다.
             bool visible = !network.InGame && !network.ResultPending;
             group.alpha = visible ? 1f : 0f;
@@ -143,10 +246,12 @@ namespace GameServer
                 if (sb.Length > 0) sb.Append('\n');
                 string name = Escape(network.GetNickname(id));
                 string tags = (id == network.HostId ? " <size=80%><color=#FFD35A>[방장]</color></size>" : "") +
-                              (id == network.MyId ? " <size=80%>(나)</size>" : "");
+                              (id == network.MyId ? " <size=80%>(나)</size>" : "") +
+                              RoleTag(network.GetRolePreference(id));
                 sb.Append(id == network.MyId ? $"<color={AccentHex}>{name}</color>{tags}" : name + tags);
             }
             membersText.text = sb.ToString();
+            RefreshRoleButtons();
 
             bool enough = members.Count >= MinPlayers;
             bool host = network.IsHost;

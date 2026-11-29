@@ -185,6 +185,24 @@ namespace GameServer
                    $"<color=#{b}><noparse>{runnerName}</noparse></color>{ObjectParticle(runnerName)} 잡았습니다.";
         }
 
+        [Header("킬 로그 색 (술래 → 대상)")]
+        [SerializeField] private Color killLogTaggerColor = new Color(1f, 0.35f, 0.31f);   // 술래: 빨강
+        [SerializeField] private Color killLogRunnerColor = new Color(0.35f, 0.65f, 1f);   // 도망자: 파랑
+        [SerializeField] private Color killLogAIColor = Color.white;                       // AI: 흰색
+
+        // 킬 로그 한 줄: "술래이름 → 대상이름". 술래는 빨강, 도망자는 파랑, AI는 흰색.
+        // 이름은 화면에 태그가 먹지 않게 noparse로 감싼다.
+        public string KillLogText(string taggerName, string targetName, bool targetIsAI)
+        {
+            string t = ColorUtility.ToHtmlStringRGB(killLogTaggerColor);
+            string v = ColorUtility.ToHtmlStringRGB(targetIsAI ? killLogAIColor : killLogRunnerColor);
+            return $"<color=#{t}><noparse>{taggerName}</noparse></color>  <color=#FFFFFFAA>→</color>  " +
+                   $"<color=#{v}><noparse>{targetName}</noparse></color>";
+        }
+
+        public void ShowKillLog(string taggerName, string targetName, bool targetIsAI) =>
+            ShowFeed(KillLogText(taggerName, targetName, targetIsAI));
+
         // 받침이 있으면 "이", 없으면 "가". ObjectParticle과 같은 방식으로 판단한다.
         private static string SubjectParticle(string word) => ObjectParticle(word) switch
         {

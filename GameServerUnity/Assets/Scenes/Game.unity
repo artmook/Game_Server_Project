@@ -288,6 +288,57 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 5944786751340080006, guid: e234d1c01aca87f498a8073596cba250, type: 3}
   m_PrefabInstance: {fileID: 2079140585}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &3481172
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 3481173}
+  - component: {fileID: 3481174}
+  m_Layer: 0
+  m_Name: GameSceneContext
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &3481173
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3481172}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 1484303421}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &3481174
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3481172}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 74555129a4fd0164ca7a61f420c43357, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GameServer.GameSceneContext
+  gameManager: {fileID: 179839929}
+  localPlayer: {fileID: 1139473565}
+  remotePlayerPrefab: {fileID: 925373728590068159, guid: a0e56f21eb76ab94c8a6d43faf0236e9, type: 3}
+  remoteRoot: {fileID: 0}
+  survivors: {fileID: 0}
+  enableTestWhenStandalone: 1
+  test: {fileID: 179839931}
 --- !u!1001 &3843278
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1094,7 +1145,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f5ab11641eda64c45bb1d45e09b2f2ae, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameServer.LobbyView
-  network: {fileID: 312966237}
+  network: {fileID: 0}
   group: {fileID: 368150030}
   membersPollInterval: 1
   connectPanel: {fileID: 213395433}
@@ -18435,60 +18486,6 @@ MeshCollider:
   m_Convex: 0
   m_CookingOptions: 30
   m_Mesh: {fileID: 4632596647708219413, guid: f20217c5daf6cc540b9f32490873f1a9, type: 3}
---- !u!1 &312966235
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 312966236}
-  - component: {fileID: 312966237}
-  m_Layer: 0
-  m_Name: NetworkGameManager
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &312966236
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 312966235}
-  serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: -0.67453, y: 0, z: 1.20455}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 1484303421}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &312966237
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 312966235}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 456ccdc96e3e8254680d0fcc71fef8ab, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::GameServer.NetworkGameManager
-  host: 127.0.0.1
-  port: 7777
-  connectOnStart: 1
-  gameManager: {fileID: 179839929}
-  localPlayer: {fileID: 1139473565}
-  remotePlayerPrefab: {fileID: 925373728590068159, guid: a0e56f21eb76ab94c8a6d43faf0236e9, type: 3}
-  remoteRoot: {fileID: 0}
-  survivors: {fileID: 0}
-  moveSendInterval: 0.1
-  showDebugLobby: 0
 --- !u!1 &314370963
 GameObject:
   m_ObjectHideFlags: 0
@@ -27044,7 +27041,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GameServer.MissionIntro
   view: {fileID: 458417424}
   gameManager: {fileID: 179839929}
-  network: {fileID: 312966237}
+  network: {fileID: 0}
   localPlayer: {fileID: 1139473565}
   missionList:
   - text: "\uC810\uD504 10\uBC88 \uD558\uAE30"
@@ -91770,7 +91767,7 @@ Transform:
   - {fileID: 179839927}
   - {fileID: 1811304391}
   - {fileID: 1687954062}
-  - {fileID: 312966236}
+  - {fileID: 3481173}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!21 &1485182028
