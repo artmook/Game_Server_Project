@@ -10,7 +10,7 @@ MissionIntro
    - 미션: 네트워크 게임이면 게임 번호로 뽑는다(모든 클라이언트가 같은 번호를 받으므로 같은 미션).
    - 술래: 네트워크 게임이면 서버가 STARTED로 알려 준 술래(NetworkGameManager.TaggerId)를 쓴다.
      오프라인 시험(Test)에서는 LocalIsTagger 값을 쓴다.
-   - 미션을 모두 끝내면 NetworkGameManager.ReportMissionsCleared로 서버에 알린다.
+   - 미션을 하나 끝낼 때마다 NetworkGameManager.ReportMissionCleared로 서버에 알린다(남은 시간 20초 단축).
 4. 연출 동안 GameFlow.ControlsLocked로 조작을 막고, "Start!"가 뜨는 순간 풀어 게임을 시작한다.
 5. 다른 곳에서 직접 연출을 틀고 싶으면 Play(술래 여부, 미션 번호들)를 부른다. (Test가 이걸로 시험한다.)
 6. 역할 규칙(도망자 = 술래가 아닌 플레이어):
@@ -266,13 +266,13 @@ namespace GameServer
             view.SetMissionRow(index, m.text, ProgressText(m.amount, m), true);
             view.PlayRowBounce(index);
             MissionCleared?.Invoke(index);
+            // 네트워크 게임이면 서버에 알린다. 시간 단축과 승패는 서버가 정한다.
+            if (network != null && network.InGame) network.ReportMissionCleared();
 
             foreach (MissionTracker t in trackers) if (!t.IsCleared) return;
             AllMissionsCleared = true;
             view.ShowAllCleared();
             AllCleared?.Invoke();
-            // 네트워크 게임이면 서버에 미션 완료를 알린다. RUNNER 승리 판정은 서버가 한다.
-            if (network != null && network.InGame) network.ReportMissionsCleared();
         }
 
         private static string ProgressText(float value, MissionDefinition m)

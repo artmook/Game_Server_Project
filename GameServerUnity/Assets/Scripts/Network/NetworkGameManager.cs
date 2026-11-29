@@ -12,7 +12,7 @@ NetworkGameManager (초안)
    새 멤버가 보이면 모두 다시 알려 새로 온 사람도 이름을 받는다. 방장은 방을 만든 사람, 없으면 가장 작은 ID.
 7. 술래: 서버가 STARTED 끝에 붙여 보낸 술래 ID를 그대로 쓴다. (예전의 시드 추첨은 쓰지 않는다)
 8. 제한시간: 서버 TIME의 남은 초를 보관한다. 시간이 0이 되어도 클라이언트가 끝내지 않고 서버 END를 기다린다.
-9. 미션: 미션을 모두 끝내면 GAME|MISSION을 한 번 보낸다. 완료 상태와 승패는 서버가 판정한다.
+9. 미션: 미션을 하나 끝낼 때마다 GAME|MISSION을 보낸다. 시간 단축과 승패는 서버가 판정한다.
 10. 결과: END의 승리 팀(RUNNER/TAGGER)을 GameResultReceived로 알린다. 결과 화면에서 확인을 누를 때까지
     ResultPending이 켜져 대기실을 가린다.
 
@@ -152,7 +152,7 @@ namespace GameServer
         public event Action<int, int, int> PlayerKilled; // 공격자(0 = AI), 대상, 남은 수
         public event Action<string> RequestFailed;       // 대기실에서 받은 ROOM/GAME 오류 코드
         public event Action<int> RemainingTimeChanged;   // 서버가 알려 준 남은 시간(초)
-        public event Action<int, int, int> MissionReported; // 미션을 모두 끝낸 도망자, 완료한 생존 도망자 수, 생존 도망자 수
+        public event Action<int, int, int> MissionReported; // 미션을 끝낸 도망자, 그 사람의 완료 수, 한 사람당 미션 수
         public event Action<GameResult> GameResultReceived; // 서버 END의 승리 팀
         public event Action TaggerHitAI;                    // 다른 화면의 술래가 AI를 때림(서버 AISTUN) — 킬 로그용
 
@@ -164,7 +164,7 @@ namespace GameServer
         {
             public readonly int GameId;
             public readonly string WinnerTeam;   // RUNNER 또는 TAGGER
-            public readonly string Reason;       // MISSION_CLEAR, ALL_CAUGHT, TIME_OVER, TAGGER_LEFT
+            public readonly string Reason;       // ALL_CAUGHT, TIME_OVER, TAGGER_LEFT
             public readonly bool LocalWasTagger;
             public readonly bool LocalWon;
 
@@ -175,15 +175,12 @@ namespace GameServer
             }
         }
 
-        private readonly HashSet<int> missionDone = new HashSet<int>();
-        private bool missionReported;
         private bool defaultLocalServerAuthoritative;   // 게임이 끝나면 내 캐릭터 체력 설정을 원래대로 돌린다.
 
         public int TimeLimitSeconds { get; private set; }         // STARTED의 제한시간
         public int RemainingSeconds { get; private set; } = -1;   // -1이면 아직 모른다.
         public bool ResultPending { get; private set; }           // 결과 화면을 보고 있는 중 (대기실을 가린다)
         public GameResult LastResult { get; private set; }
-        public bool HasCompletedMission(int id) => missionDone.Contains(id);
 
         // ───────────── 대기실 (닉네임·방장·술래) ─────────────
         private const string NickTag = "#NICK";
@@ -483,11 +480,11 @@ namespace GameServer
         public void RequestMembers() => Send("ROOM|MEMBERS");
         public void RequestStartGame() => Send("GAME|START");
 
-        // 내 미션을 모두 끝냈다고 서버에 알린다. 게임마다 한 번만 보낸다. 승패는 서버가 정한다.
-        public void ReportMissionsCleared()
+        // 내 미션 하나를 끝냈다고 서버에 알린다. 횟수 제한·시간 단축·승패는 서버가 정한다.
+        public void ReportMissionCleared()
         {
-            if (!InGame || missionReported || MyId == TaggerId || localHealth == null || !localHealth.IsAlive) return;
-            missionReported = Send("GAME|MISSION");
+            if (!InGame || MyId == TaggerId || localHealth == null || !localHealth.IsAlive) return;
+            Send("GAME|MISSION");
         }
 
         // 결과 화면의 확인 버튼. 대기실(방 화면)로 돌아간다.
@@ -689,12 +686,10 @@ namespace GameServer
                     RemainingSeconds = Math.Max(0, ParseInt(p[4]));
                     RemainingTimeChanged?.Invoke(RemainingSeconds);
                     break;
-                case "MISSION": // SERVER|GAME|MISSION|게임번호|ID|완료한 생존 도망자 수|생존 도망자 수
+                case "MISSION": // SERVER|GAME|MISSION|게임번호|ID|그 사람의 완료 수|한 사람당 미션 수
                 {
                     if (ParseInt(p[3]) != CurrentGameId) return;
                     int id = ParseInt(p[4]);
-                    missionDone.Add(id);
-                    if (id == MyId) missionReported = true;
                     AddLog($"{GetNickname(id)} 미션 완료 ({p[5]}/{p[6]})");
                     MissionReported?.Invoke(id, ParseInt(p[5]), ParseInt(p[6]));
                     break;
@@ -762,8 +757,6 @@ namespace GameServer
             if (InGame) CleanupGame(); // 이전 게임의 END보다 새 STARTED가 먼저 온 경우
             CurrentGameId = gameId;
             ResultPending = false;       // 결과 화면을 보던 중 새 게임이 시작된 경우
-            missionDone.Clear();
-            missionReported = false;
             TimeLimitSeconds = timeLimit;
             RemainingSeconds = timeLimit;
             // 술래의 공격(서버 KILL)으로만 죽는다. 내 화면의 AI나 다른 피격으로는 죽지 않는다.

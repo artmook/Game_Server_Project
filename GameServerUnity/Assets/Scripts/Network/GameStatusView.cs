@@ -128,9 +128,8 @@ namespace GameServer
                 : $"<color=#FFFFFFAA>패배</color>했습니다  <size=75%><color=#FFFFFFAA>(내 역할: {role})</color></size>";
             resultReason.text = result.Reason switch
             {
-                "MISSION_CLEAR" => "살아 있는 도망자가 모두 미션을 완료했습니다",
                 "ALL_CAUGHT" => "술래가 도망자를 모두 잡았습니다",
-                "TIME_OVER" => "제한시간 안에 미션을 완료하지 못했습니다",
+                "TIME_OVER" => "제한시간이 끝날 때까지 도망자가 살아남았습니다",
                 "TAGGER_LEFT" => "술래가 게임을 떠났습니다",
                 _ => "",
             };

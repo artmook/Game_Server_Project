@@ -43,12 +43,12 @@ namespace GameServer
             survivors.RemainingPlayersChanged -= view.SetRemainingPlayers;
         }
 
-        // 서버 KILL 알림(킬 로그): "술래 → 도망자". 술래 본인을 포함해 모두에게 같은 줄을 띄운다.
-        // 잡아도 시간이나 보상은 늘지 않는다(서버 규칙).
+        // 서버 KILL 알림: 술래 본인을 포함해 모두에게 같은 줄을 띄운다. 잡아도 시간이나 보상은 늘지 않는다(서버 규칙).
+        // remaining은 술래를 포함한 생존 인원이므로 도망자 수는 하나 적다.
         private void HandlePlayerKilled(int attacker, int target, int remaining)
         {
             if (attacker == 0) return;
-            view.ShowKillLog(network.GetNickname(attacker), network.GetNickname(target), targetIsAI: false);
+            view.ShowFeed(view.CatchText(network.GetNickname(attacker), network.GetNickname(target), Mathf.Max(0, remaining - 1)));
         }
 
         // 다른 화면의 술래가 AI를 때렸다(서버 AISTUN): "술래 → AI"
@@ -58,10 +58,9 @@ namespace GameServer
             view.ShowKillLog(network.GetNickname(network.TaggerId), "AI", targetIsAI: true);
         }
 
-        private void HandleMissionReported(int id, int done, int runners)
+        private void HandleMissionReported(int id, int done, int total)
         {
-            string who = id == network.MyId ? "내가" : $"<noparse>{network.GetNickname(id)}</noparse>님이";
-            view.ShowFeed($"{who} 미션을 모두 완료했습니다. <color=#FFFFFFAA>({done}/{runners})</color>");
+            view.ShowFeed(view.MissionText(network.GetNickname(id)));
         }
 
         // 내 캐릭터(술래)가 처치했을 때 킬 로그를 띄운다: "내 이름 → AI" / "내 이름 → 플레이어".

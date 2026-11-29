@@ -175,14 +175,19 @@ namespace GameServer
             return $"<color=#{color}>{targetName}</color>{ObjectParticle(targetName)} 잡았습니다.";
         }
 
-        // 다른 사람이 보는 잡기 알림: "술래 ○○이(가) △△을(를) 잡았습니다."
-        public string CatchText(string taggerName, string runnerName)
+        // 모두가 보는 미션 알림: "○○이 미션을 성공하여 남은 시간이 20초 줄었어요!"
+        public string MissionText(string runnerName) =>
+            $"<color=#{ColorUtility.ToHtmlStringRGB(killLogRunnerColor)}><noparse>{runnerName}</noparse></color>{SubjectParticle(runnerName)} " +
+            "미션을 성공하여 남은 시간이 20초 줄었어요!";
+
+        // 모두가 보는 잡기 알림: "술래 ○○이 △△을 잡았습니다! 남은 도망자 N명"
+        public string CatchText(string taggerName, string runnerName, int runnersLeft)
         {
             string a = ColorUtility.ToHtmlStringRGB(feedAIColor);
             string b = ColorUtility.ToHtmlStringRGB(accent);
             // 조사는 원래 이름으로 고르고, 화면에는 태그가 먹지 않게 noparse로 감싸 넣는다.
             return $"술래 <color=#{a}><noparse>{taggerName}</noparse></color>{SubjectParticle(taggerName)} " +
-                   $"<color=#{b}><noparse>{runnerName}</noparse></color>{ObjectParticle(runnerName)} 잡았습니다.";
+                   $"<color=#{b}><noparse>{runnerName}</noparse></color>{ObjectParticle(runnerName)} 잡았습니다! 남은 도망자 {runnersLeft}명";
         }
 
         [Header("킬 로그 색 (술래 → 대상)")]

@@ -12,8 +12,8 @@ RoundManager (라운드 시간 · 승패 결과) — 타이머와 결과 화면�
 2. 오프라인 시험(Test, 서버 없음)
    - 시작 연출의 "Start!"부터 roundSeconds(기본 300초 = 5분)를 직접 센다.
    - 승패는 서버 규칙과 같게 판정한다.
-     · 도망자 승리: 살아 있는 도망자가 미션을 모두 완료 (오프라인에서는 미션을 하는 사람이 나뿐이라 내가 다 깨면)
-     · 술래 승리: 도망자를 모두 잡음 / 제한시간 안에 미션을 완료하지 못함
+     · 미션 1개를 끝낼 때마다 남은 시간 20초 단축 (오프라인에서는 미션을 하는 사람이 나뿐이다)
+     · 도망자 승리: 시간이 다 될 때까지 살아 있음 / 술래 승리: 도망자를 모두 잡음
 3. 결과 화면은 술래·도망자 모두에게 뜬다. 이긴 쪽 이름(탈락한 도망자는 회색 줄)과 내 승패를 보여 준다.
    결과가 뜨면 조작을 멈추고 마우스를 풀어 버튼을 누를 수 있게 한다.
 4. 시작 연출을 다시 틀면(MissionIntro.IntroStarted) 타이머와 결과 화면이 처음 상태로 돌아간다.
@@ -51,9 +51,8 @@ namespace GameServer
         // 서버 END 이유 → 화면 문구 (GameStatusView와 같은 문구)
         private static string ReasonText(string reason) => reason switch
         {
-            "MISSION_CLEAR" => "살아 있는 도망자가 모두 미션을 완료했습니다",
             "ALL_CAUGHT" => "술래가 도망자를 모두 잡았습니다",
-            "TIME_OVER" => "제한시간 안에 미션을 완료하지 못했습니다",
+            "TIME_OVER" => "제한시간이 끝날 때까지 도망자가 살아남았습니다",
             "TAGGER_LEFT" => "술래가 게임을 떠났습니다",
             _ => "",
         };
@@ -102,7 +101,7 @@ namespace GameServer
             {
                 intro.IntroStarted += ResetRound;
                 intro.GameplayStarted += BeginRound;
-                intro.AllCleared += HandleLocalMissionsCleared;
+                intro.MissionCleared += HandleLocalMissionCleared;
             }
             CharacterHealth.AnyDied += HandleAnyDied;
             if (network != null)
@@ -119,7 +118,7 @@ namespace GameServer
             {
                 intro.IntroStarted -= ResetRound;
                 intro.GameplayStarted -= BeginRound;
-                intro.AllCleared -= HandleLocalMissionsCleared;
+                intro.MissionCleared -= HandleLocalMissionCleared;
             }
             CharacterHealth.AnyDied -= HandleAnyDied;
             if (network != null)
@@ -150,7 +149,7 @@ namespace GameServer
             {
                 remaining = 0f;
                 running = false;
-                EndRound(true, ReasonText("TIME_OVER"), null);   // 서버 규칙: 시간이 다 되면 술래 승리
+                EndRound(false, ReasonText("TIME_OVER"), null);   // 서버 규칙: 시간이 다 되면 도망자 승리
             }
         }
 
@@ -207,13 +206,12 @@ namespace GameServer
             pendingEnd = StartCoroutine(EndAfter(endDelay));
         }
 
-        // 오프라인: 미션을 하는 도망자가 나뿐이므로, 내가 다 깨면 도망자 승리
-        private void HandleLocalMissionsCleared()
+        // 오프라인: 미션 1개마다 남은 시간 20초 단축 (서버 규칙과 같다)
+        private void HandleLocalMissionCleared(int index)
         {
             if (Online || !running || ended || intro == null || intro.IsLocalTagger) return;
             if (localPlayer != null && !localPlayer.IsAlive) return;
-            running = false;
-            EndRound(false, ReasonText("MISSION_CLEAR"), null);
+            remaining = Mathf.Max(0f, remaining - 20f);   // 0이 되면 Update가 끝낸다.
         }
 
         private IEnumerator EndAfter(float delay)
@@ -248,7 +246,7 @@ namespace GameServer
             if (pendingEnd != null) StopCoroutine(pendingEnd);
             pendingEnd = null;
             ended = false;
-            EndRound(taggerWon, reason ?? ReasonText(taggerWon ? "ALL_CAUGHT" : "MISSION_CLEAR"), null);
+            EndRound(taggerWon, reason ?? ReasonText(taggerWon ? "ALL_CAUGHT" : "TIME_OVER"), null);
         }
 
         // 테스트용: 남은 시간을 바꾼다(오프라인만).
