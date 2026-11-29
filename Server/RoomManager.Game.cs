@@ -9,11 +9,12 @@ RoomManager.Game (C 게임 로직)
 4. 게임 중 퇴장·접속 종료는 탈락으로 처리하고 승패를 다시 판정한다.
 5. 술래잡기 규칙: 게임 시작 때 서버가 술래 1명을 뽑아 STARTED에 넣는다. 나머지는 도망자이다.
    - 술래의 공격만 도망자를 잡는다. 도망자의 대상 공격은 NOT_TAGGER로 거부한다.
-   - 도망자는 미션을 모두 끝내면 GAME|MISSION을 보낸다. 서버가 완료 상태를 관리한다.
+   - 도망자는 미션을 하나 끝낼 때마다 GAME|MISSION을 보낸다(한 사람당 최대 3번). 1번마다 남은 시간이 20초 줄어든다.
+     나중에 잡히거나 나가도 줄어든 시간은 그대로이다.
    - 제한시간 5분은 서버 시계로 잰다. RunClockAsync가 남은 초가 바뀔 때마다 TIME을 보낸다.
      잡아도 시간은 늘지 않는다.
-   - 승패: 살아 있는 도망자가 없으면 TAGGER, 살아 있는 도망자가 모두 미션을 끝내면 RUNNER,
-     시간이 다 되면 TAGGER, 술래가 나가면 RUNNER 승리이다.
+   - 승패: 살아 있는 도망자가 없으면 TAGGER, 시간이 다 될 때까지 도망자가 살아 있으면 RUNNER,
+     술래가 나가면 RUNNER 승리이다.
 6. AI 동기화(호스트 권한): 게임에 남은 가장 작은 ID가 AI 호스트이다(STARTED 끝, 바뀌면 AIHOST로 알림).
    호스트만 GAME|AI로 AI 위치 묶음을 보낼 수 있고 서버는 나머지에게 중계한다.
    술래가 AI를 때리면 GAME|AISTUN|번호를 보내고, 서버가 다른 사람에게 알려 모든 화면에서 기절시킨다.
@@ -43,6 +44,8 @@ public sealed partial class RoomManager
     public const double MaxCoordinate = 10000.0;
     public const double MaxReportedSpeed = 20.0;
     public static readonly TimeSpan GameTimeLimit = TimeSpan.FromMinutes(5); // 잡아도 늘지 않는다.
+    public const int MissionsPerRunner = 3;                    // Unity MissionIntro의 미션 줄 수
+    public static readonly TimeSpan MissionTimeReduction = TimeSpan.FromSeconds(20);
     public static readonly TimeSpan ClockInterval = TimeSpan.FromMilliseconds(200);
     public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(15);   // 이 시간 안에 모두 READY가 안 오면 그냥 시작
     public static readonly TimeSpan IntroTimeout = TimeSpan.FromSeconds(20);   // GO 뒤 이 시간 안에 PLAY가 없으면 그냥 센다
@@ -71,7 +74,8 @@ public sealed partial class RoomManager
         public int LastSentSeconds { get; set; } = (int)GameTimeLimit.TotalSeconds; // STARTED가 처음 값을 알린다.
         public int AiHostId { get; set; }   // AI를 계산해 위치를 보내는 클라이언트 (게임에 남은 가장 작은 ID)
         public HashSet<int> Alive { get; } = new();
-        public HashSet<int> MissionDone { get; } = new();   // 미션을 모두 끝낸 도망자
+        public Dictionary<int, int> MissionCounts { get; } = new();   // 도망자별 완료한 미션 수
+        public TimeSpan Reduction { get; set; }                       // 미션으로 줄어든 시간 합
         public Dictionary<int, PlayerState> Players { get; } = new();
 
         public IEnumerable<int> AliveRunners => Alive.Where(id => id != TaggerId);
@@ -180,13 +184,14 @@ public sealed partial class RoomManager
                 return Error("NOT_ALLOWED");
             case "MISSION":
             {
-                // 도망자가 자기 미션을 모두 끝냈다. 완료 상태는 서버가 갖고 승패도 서버가 판정한다.
+                // 도망자가 미션 하나를 끝냈다. 남은 시간을 줄이고, 줄어든 TIME은 서버 시계가 알린다.
                 if (clientId == game.TaggerId) return Error("NOT_RUNNER");
-                if (!game.MissionDone.Add(clientId)) return Error("ALREADY_DONE");
-                int[] everyone = members.ToArray();
-                var result = new List<Outgoing> { new(MissionMessage(game, clientId), everyone) };
-                EndIfFinishedLocked(roomId, game, everyone, result);
-                return result;
+                int count = game.MissionCounts.GetValueOrDefault(clientId);
+                if (count >= MissionsPerRunner) return Error("ALREADY_DONE");
+                game.MissionCounts[clientId] = ++count;
+                game.Reduction += MissionTimeReduction;
+                // SERVER|GAME|MISSION|{게임번호}|{ID}|{그 사람의 완료 수}|{한 사람당 미션 수}
+                return [new($"SERVER|GAME|MISSION|{game.Number}|{clientId}|{count}|{MissionsPerRunner}", members.ToArray())];
             }
             default: // ATTACK
             {
@@ -268,18 +273,6 @@ public sealed partial class RoomManager
             outgoing.Add(new($"SERVER|GAME|AIHOST|{game.Number}|{game.AiHostId}", everyone));
     }
 
-    // SERVER|GAME|MISSION|{게임번호}|{완료한 ID}|{완료한 생존 도망자 수}|{생존 도망자 수}
-    private static string MissionMessage(RoomGame game, int clientId)
-    {
-        int runners = 0, done = 0;
-        foreach (int id in game.AliveRunners)
-        {
-            runners++;
-            if (game.MissionDone.Contains(id)) done++;
-        }
-        return $"SERVER|GAME|MISSION|{game.Number}|{clientId}|{done}|{runners}";
-    }
-
     private void EliminateLocked(int roomId, RoomGame game, HashSet<int> members, int target, int attacker, List<Outgoing> outgoing)
     {
         if (!game.Alive.Remove(target)) return;
@@ -349,18 +342,8 @@ public sealed partial class RoomManager
         {
             (team, reason) = (RunnerTeam, "TAGGER_LEFT");
         }
-        else
-        {
-            int runners = 0, done = 0;
-            foreach (int id in game.AliveRunners)
-            {
-                runners++;
-                if (game.MissionDone.Contains(id)) done++;
-            }
-            if (runners == 0) (team, reason) = (TaggerTeam, "ALL_CAUGHT");
-            else if (done == runners) (team, reason) = (RunnerTeam, "MISSION_CLEAR");
-            else if (timeUp) (team, reason) = (TaggerTeam, "TIME_OVER");
-        }
+        else if (!game.AliveRunners.Any()) (team, reason) = (TaggerTeam, "ALL_CAUGHT");
+        else if (timeUp) (team, reason) = (RunnerTeam, "TIME_OVER");
         if (team is null) return;
 
         int winner = team == TaggerTeam ? game.TaggerId : 0;
@@ -417,7 +400,7 @@ public sealed partial class RoomManager
                     if (time.GetElapsedTime(game.GoAt, now) >= IntroTimeout) StartClockLocked(game);
                     continue;
                 }
-                TimeSpan left = GameTimeLimit - time.GetElapsedTime(game.StartedAt, now);
+                TimeSpan left = GameTimeLimit - game.Reduction - time.GetElapsedTime(game.StartedAt, now);
                 int seconds = left <= TimeSpan.Zero ? 0 : (int)Math.Ceiling(left.TotalSeconds);
                 if (seconds == game.LastSentSeconds && seconds > 0) continue;
                 int[] everyone = rooms[roomId].ToArray();

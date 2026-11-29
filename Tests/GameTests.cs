@@ -219,14 +219,22 @@ internal static partial class NetworkTests
             await Quiet(a, b, c);
             pass("술래가 도망자 잡기 KILL 통지 / 잡힌 도망자 명령 거부 / 시간 보상 없음");
 
-            await r2.Connection.SendAsync("GAME|MISSION");
-            await All($"SERVER|GAME|MISSION|{game1}|{r2.Id}|1|1", a, b, c);
-            await All($"SERVER|GAME|END|{game1}|0|RUNNER|MISSION_CLEAR", a, b, c);
+            for (int i = 1; i <= 3; i++)
+            {
+                await r2.Connection.SendAsync("GAME|MISSION");
+                await All($"SERVER|GAME|MISSION|{game1}|{r2.Id}|{i}|3", a, b, c);
+            }
+            await Expect(r2, "GAME|MISSION", "SERVER|GAME|ERROR|ALREADY_DONE");
+            await Quiet(a, b, c); // 미션을 다 해도 게임은 끝나지 않는다.
+            clock.Advance(TimeSpan.FromSeconds(300));
+            await rooms.TickClockAsync();
+            await All($"SERVER|GAME|TIME|{game1}|0", a, b, c);
+            await All($"SERVER|GAME|END|{game1}|0|RUNNER|TIME_OVER", a, b, c);
             await Expect(a, "GAME|MOVE|0|0|0|0|0", "SERVER|GAME|ERROR|NOT_STARTED");
             await rooms.TickClockAsync(); // 끝난 게임에는 TIME을 보내지 않는다.
             await Expect(d, "ROOM|JOIN|1", "SERVER|ROOM|JOINED|1");
             await Quiet(a, b, c, d);
-            pass("생존 도망자 전원 미션 완료 → RUNNER 승리 END / 종료 후 대기 상태·재입장");
+            pass("미션 3개를 다 해도 계속 진행 / 4번째 거부 / 시간 초과 RUNNER 승리 / 종료 후 대기 상태·재입장");
 
             var (game2, tagger2, runners2, _) = await Start(d, a, b, c, d);
             Check(game2 > game1, "게임 번호 증가 오류");
@@ -243,7 +251,8 @@ internal static partial class NetworkTests
             Peer q0 = runners2[0], q1 = runners2[1], q2 = runners2[2];
             await q0.Connection.SendAsync("GAME|MISSION");
             await All($"SERVER|GAME|MISSION|{game2}|{q0.Id}|1|3", everyone2);
-            await Expect(q0, "GAME|MISSION", "SERVER|GAME|ERROR|ALREADY_DONE");
+            await rooms.TickClockAsync(); // 300 - 1.5 - 20 = 278.5초
+            await All($"SERVER|GAME|TIME|{game2}|279", everyone2);
             q0.Socket.LingerState = new LingerOption(true, 0); // RST 종료
             q0.Dispose();
             int aiHost2 = a.Id; // 가장 작은 ID
@@ -265,13 +274,13 @@ internal static partial class NetworkTests
             await host2.Connection.SendAsync("GAME|AI|5:1:0:1:0:0:0");
             await other2.ExpectAsync($"SERVER|GAME|AI|{game2}|5:1:0:1:0:0:0");
             await rooms.WaitForNoticesAsync().WaitAsync(TestTimeout);
-            clock.Advance(TimeSpan.FromSeconds(300));
+            clock.Advance(TimeSpan.FromSeconds(278.5)); // 나간 q0의 미션으로 줄어든 20초는 그대로이다.
             await rooms.TickClockAsync();
             await All($"SERVER|GAME|TIME|{game2}|0", tagger2, q2);
-            await All($"SERVER|GAME|END|{game2}|{tagger2.Id}|TAGGER|TIME_OVER", tagger2, q2);
+            await All($"SERVER|GAME|END|{game2}|0|RUNNER|TIME_OVER", tagger2, q2);
             await Expect(tagger2, "ROOM|MEMBERS", $"SERVER|ROOM|MEMBERS|1|{string.Join(",", new[] { tagger2.Id, q2.Id }.Order())}");
             await Quiet(tagger2, q1, q2);
-            pass("남은 시간 TIME 통지(초가 바뀔 때만) / 미션 완료 통지·중복 거부 / RST·LEAVE 탈락 / 시간 초과 TAGGER 승리");
+            pass("남은 시간 TIME 통지(초가 바뀔 때만) / 미션 1개당 20초 단축 / RST·LEAVE 탈락 / 시간 초과 RUNNER 승리");
 
             await Expect(q1, "ROOM|JOIN|1", "SERVER|ROOM|JOINED|1");
             var (game3, tagger3, runners3, _) = await Start(q1, tagger2, q1, q2);

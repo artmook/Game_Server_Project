@@ -118,8 +118,9 @@ SAY는 빈 본문 → 기존 소속 순서입니다. 사용자 명령 오류는 
 Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플레이어는 AI 동물 30마리 사이에 숨어
 술래잡기를 합니다. 게임 시작 때 서버가 술래 1명을 정하고 나머지는 도망자입니다.
 술래의 공격만 도망자를 잡을 수 있고, 제한시간은 5분(300초)이며 잡아도 늘지 않습니다.
-- RUNNER 승리: 제한시간 안에 살아 있는 도망자가 모두 미션을 완료함 / 술래가 게임을 떠남
-- TAGGER 승리: 도망자가 모두 잡힘(또는 나감) / 제한시간이 끝났을 때 미션을 끝내지 못한 생존 도망자가 있음
+도망자는 한 사람당 미션 3개를 받고, 1개를 끝낼 때마다 남은 시간이 20초 줄어듭니다(나중에 잡히거나 나가도 유지).
+- RUNNER 승리: 시간이 다 될 때까지 살아 있는 도망자가 있음 / 술래가 게임을 떠남
+- TAGGER 승리: 도망자가 모두 잡힘(또는 나감)
 게임은 방 단위이며 방 멤버 전원이 참가합니다. 방장 개념이 없어 방 멤버 누구나 시작할 수 있습니다.
 
 | 요청 | 서버 처리 | 받는 사람 |
@@ -131,7 +132,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | `GAME\|ATTACK` | 빗나감·AI 공격. 쿨타임만 검사 → `SERVER\|GAME\|ATTACK\|{ID}` | 송신자 제외 |
 | `GAME\|ATTACK\|{대상ID}` | 위 ATTACK 중계 후 술래만 대상 판정(도망자는 `NOT_TAGGER`) → 성공 시 `SERVER\|GAME\|KILL\|{게임번호}\|{공격자}\|{대상}\|{남은 수}` | KILL은 방 전원 |
 | `GAME\|DIE` | 술래잡기에서는 받지 않음 → `NOT_ALLOWED` (술래의 공격만 잡을 수 있음) | 요청자 |
-| `GAME\|MISSION` | 도망자가 자기 미션을 모두 완료 → `SERVER\|GAME\|MISSION\|{게임번호}\|{ID}\|{완료한 생존 도망자 수}\|{생존 도망자 수}` | 방 전원 |
+| `GAME\|MISSION` | 도망자가 미션 1개 완료(최대 3번), 남은 시간 20초 단축 → `SERVER\|GAME\|MISSION\|{게임번호}\|{ID}\|{완료 수}\|3` | 방 전원 |
 | `GAME\|AI\|{번호:x:y:z:회전:속도:기절,...}` | AI 호스트만 허용(잡힌 뒤에도 가능), 형식 검사 → `SERVER\|GAME\|AI\|{게임번호}\|{묶음}` | 송신자 제외 |
 | `GAME\|AISTUN\|{AI번호}` | 술래만 허용 → `SERVER\|GAME\|AISTUN\|{게임번호}\|{AI번호}` | 송신자 제외 |
 | (게임 중 AI 호스트가 나감) | `SERVER\|GAME\|AIHOST\|{게임번호}\|{새 호스트ID}` | 남은 방 멤버 |
@@ -142,7 +143,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | (승패 결정) | `SERVER\|GAME\|END\|{게임번호}\|{승자ID}\|{RUNNER 또는 TAGGER}\|{이유}` 후 방은 대기 상태 | 방 전원 |
 
 - END의 승자ID는 기존 필드 자리입니다. TAGGER 승리면 술래 ID, RUNNER 승리면 0입니다.
-  이유: `MISSION_CLEAR`, `TAGGER_LEFT`(RUNNER) / `ALL_CAUGHT`, `TIME_OVER`(TAGGER).
+  이유: `TIME_OVER`, `TAGGER_LEFT`(RUNNER) / `ALL_CAUGHT`(TAGGER).
 - 남은 수(KILL/OUT)는 술래를 포함한 생존 인원입니다.
 - 시계는 `RoomManager.RunClockAsync`가 0.2초마다 검사하며 Program.cs가 서버와 함께 실행합니다. STARTED가 300초를 알리고
   이후 299, 298 … 0을 보냅니다. 0초가 되면 서버가 END를 보냅니다. 클라이언트는 스스로 종료를 판정하지 않습니다.
@@ -153,7 +154,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
   희망은 방을 나가면 지워지고 기본은 `RANDOM`입니다.
 - 준비 동기화: STARTED 뒤 GO 전까지는 잡기·미션 완료를 `NOT_READY`로 거부하고 시간도 흐르지 않습니다.
   제한시간 300초는 GO 뒤 시작 연출(미션 추첨·카운트다운)이 끝난 PLAY부터 셉니다. 이동·AI 위치는 GO 전에도 중계합니다.
-- 미션 내용 자체는 클라이언트가 판정합니다. 서버는 완료 상태(플레이어별 1회)와 승패만 관리합니다.
+- 미션 내용 자체는 클라이언트가 판정합니다. 서버는 완료 수(플레이어별 최대 3), 줄어든 시간, 승패만 관리합니다.
 
 - 숫자는 `CultureInfo.InvariantCulture`로 보냅니다(소수점 `.`, 공백·쉼표 불가). 회전은 0 이상 360 미만으로 바꿔 중계합니다.
 - 게임번호는 서버 전체에서 증가합니다. 서로 다른 명령의 응답 도착 순서는 보장하지 않으므로
@@ -179,7 +180,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | `COOLDOWN` | 2초 쿨타임 중 공격 (중계 없음) |
 | `NOT_TAGGER` | 도망자의 대상 지정 공격 (공격 동작은 중계·쿨타임 소모) |
 | `NOT_RUNNER` | 술래의 MISSION |
-| `ALREADY_DONE` | 이미 미션 완료를 보낸 도망자의 MISSION |
+| `ALREADY_DONE` | 미션 3개를 모두 보낸 도망자의 MISSION |
 | `NOT_AI_HOST` | AI 호스트가 아닌 사람의 AI 위치 묶음 |
 | `NOT_READY` | GO 전의 ATTACK·MISSION |
 | `NOT_ALLOWED` | DIE (술래잡기에서 사용하지 않음) |
