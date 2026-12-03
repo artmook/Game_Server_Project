@@ -381,14 +381,21 @@ namespace GameServer
 
         // ───────────── 카운트다운 ─────────────
 
+        // 카운트다운 숫자가 뜰 때마다 알린다(5,4,3,2,1, "Start!"는 0). 효과음(GameAudio)이 듣는다.
+        public static event Action<int> CountdownTick;
+
         public IEnumerator PlayCountdown(int from, Action onStart)
         {
             if (!countdownText) { onStart?.Invoke(); yield break; }
             countdownText.gameObject.SetActive(true);
             for (int i = from; i >= 1; i--)
+            {
+                CountdownTick?.Invoke(i);
                 yield return Pop(i.ToString(), Color.white, 1f);
+            }
 
             onStart?.Invoke();
+            CountdownTick?.Invoke(0);
             yield return Pop("Start!", accent, 1f);
             countdownText.gameObject.SetActive(false);
         }
