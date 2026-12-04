@@ -19,7 +19,12 @@ MissionIntro
    게임이 끝나면 둘 다 원래대로 돌린다.
    술래: AI를 잘못 때리면 CharacterCombat이 오인 공격 쿨타임(wrongHitCooldown, 기본 8초)을 건다(패널티는 이것 하나).
 7. "Start!" 이후 미션마다 MissionTracker로 진행도를 센다. 하나를 채우면 그 줄이 초록색으로 바뀌며 튀고,
-   셋 다 채우면 제목이 MISSION CLEAR로 바뀌며 표시 전체가 튄다.
+   쉬운 미션 2개를 다 채우면 제목이 MISSION CLEAR로 바뀌며 표시 전체가 튄다(보너스는 안 해도 된다).
+8. 미션 구성: 쉬운 미션 2개 + 보너스(어려운) 미션 1개
+   - 쉬운 미션: 모든 맵 공통 목록(easyMissions)에서 겹치지 않게 2개
+   - 보너스 미션: 지금 맵(씬 이름 Farm / City / Game=해변)의 보너스 목록에서 1개. 주황색 칸으로 표시한다.
+     해도 되고 안 해도 된다. 끝내면 서버에 GAME|MISSION|BONUS를 보내 남은 시간이 30초 줄어든다(쉬운 미션은 20초).
+   - 네트워크 게임은 게임 번호로 뽑아 모든 도망자가 같은 미션을 받는다.
 */
 
 using System;
@@ -37,17 +42,43 @@ namespace GameServer
         [Tooltip("내 캐릭터. 비워 두면 PlayerInputSource가 붙은 캐릭터를 찾는다.")]
         [SerializeField] private Character localPlayer;
 
-        [Header("미션 목록 (모든 클라이언트가 같아야 함)")]
-        [SerializeField] private MissionDefinition[] missionList =
+        [Header("쉬운 미션 목록 (모든 맵 공통, 모든 클라이언트가 같아야 함) — 이 중 2개")]
+        [SerializeField] private MissionDefinition[] easyMissions =
         {
-            new MissionDefinition("점프 10번 하기", MissionGoal.Jump, 10),
+            new MissionDefinition("점프 5번 하기", MissionGoal.Jump, 5),
             new MissionDefinition("연속 점프 3번 하기", MissionGoal.ConsecutiveJumps, 3),
-            new MissionDefinition("10초 동안 달리기", MissionGoal.RunSeconds, 10),
-            new MissionDefinition("5초 동안 가만히 있기", MissionGoal.StandStillSeconds, 5),
-            new MissionDefinition("20초 동안 걷기만 하기", MissionGoal.WalkOnlySeconds, 20),
+            new MissionDefinition("5초 동안 달리기", MissionGoal.RunSeconds, 5),
+            new MissionDefinition("10초 동안 가만히 있기", MissionGoal.StandStillSeconds, 10),
         };
-        [Tooltip("한 게임에 뽑는 미션 수 (UI 줄 수까지)")]
-        [SerializeField, Range(1, 3)] private int missionsPerGame = 3;
+        private const int EasyPerGame = 2;
+
+        // 보너스(어려운) 미션: 맵(씬 이름)마다 2개 중 1개. 장소 판정은 MapMissionZones.
+        private static MissionDefinition[] BonusMissionsFor(string sceneName)
+        {
+            switch (sceneName)
+            {
+                case "Farm":
+                    return new[]
+                    {
+                        new MissionDefinition("밭 위에서 점프 2번 하기", MissionGoal.FieldJumps, 2),
+                        new MissionDefinition("바위 위에 올라가서 점프 1번 하기", MissionGoal.RockJump, 1),
+                    };
+                case "City":
+                    return new[]
+                    {
+                        new MissionDefinition("분수대 3바퀴 돌기", MissionGoal.FountainLaps, 3),
+                        new MissionDefinition("술래 시야 안에서 5초 버티기", MissionGoal.TaggerSight, 5),
+                    };
+                case "Game":   // 해변
+                    return new[]
+                    {
+                        new MissionDefinition("파라솔 밑에서 점프 1번 하기", MissionGoal.ParasolJump, 1),
+                        new MissionDefinition("나무 위에 올라가서 3초 있기", MissionGoal.TreeStand, 3),
+                    };
+                default:
+                    return Array.Empty<MissionDefinition>();
+            }
+        }
 
         [Header("연출 시간")]
         [SerializeField] private float spinTime = 3.6f;      // 룰렛이 돌기 시작해 마지막 줄이 멈출 때까지
@@ -61,6 +92,7 @@ namespace GameServer
         private Coroutine running;
         private readonly List<MissionTracker> trackers = new List<MissionTracker>();
         private MissionDefinition[] current = Array.Empty<MissionDefinition>();
+        private int bonusIndex = -1;                         // current에서 보너스 미션 줄 번호(없으면 -1)
         private CharacterCombat localCombat;
         private UIView[] huds = Array.Empty<UIView>();   // 오른쪽 아래 공격 버튼이 있는 HUD (씬에 여러 개일 수 있어 전부)
         private bool defaultCanDealDamage = true;
@@ -68,7 +100,8 @@ namespace GameServer
         public bool LocalIsTagger { get => localIsTagger; set => localIsTagger = value; }
         public bool IsLocalTagger { get; private set; }       // 지금 진행 중인 게임 기준
         public IReadOnlyList<MissionDefinition> CurrentMissions => current;
-        public int MissionCount => missionList.Length;
+        public int MissionCount => easyMissions.Length;
+        public bool IsBonusMission(int index) => index >= 0 && index == bonusIndex;
         public bool IsIntroPlaying => running != null;
         public bool AllMissionsCleared { get; private set; }
 
@@ -77,7 +110,7 @@ namespace GameServer
         public event Action<int> MissionCleared;             // 클리어한 미션 줄 번호(0부터)
         public event Action AllCleared;
 
-        private int Count => Mathf.Clamp(Mathf.Min(missionsPerGame, missionList.Length), 0, view != null ? view.MaxMissions : 0);
+        private int EasyCount => Mathf.Clamp(Mathf.Min(EasyPerGame, easyMissions.Length), 0, view != null ? view.MaxMissions : 0);
 
         private void Awake()
         {
@@ -132,34 +165,50 @@ namespace GameServer
         // 게임 번호는 모든 클라이언트가 같으므로 미션도 같게 나온다.
         // 술래는 서버가 정해 NetworkGameManager에 넣어 둔 값을 쓴다(모든 클라이언트가 같다).
         private void HandleNetworkGameStarted(int gameId) =>
-            Play(network.TaggerId != 0 ? network.TaggerId == network.MyId : localIsTagger, PickMissions(new System.Random(gameId)));
+            PlayWith(network.TaggerId != 0 ? network.TaggerId == network.MyId : localIsTagger, null, new System.Random(gameId));
 
         private void HandleNetworkGameEnded(int winner, bool iWon) => Cancel();
 
-        // 시작 연출을 처음부터 튼다. missionIndices가 비었거나 틀리면 무작위로 겹치지 않게 고른다.
-        public void Play(bool isTagger, int[] missionIndices = null)
+        // 시작 연출을 처음부터 튼다. missionIndices(쉬운 미션 번호)가 비었거나 틀리면 무작위로 겹치지 않게 고른다.
+        public void Play(bool isTagger, int[] missionIndices = null) => PlayWith(isTagger, missionIndices, new System.Random());
+
+        private void PlayWith(bool isTagger, int[] missionIndices, System.Random rng)
         {
-            if (Count == 0) { Debug.LogWarning("MissionIntro: 미션 목록이나 미션 UI가 비어 있습니다."); return; }
-            int[] picks = IsValid(missionIndices) ? missionIndices : PickMissions(new System.Random());
+            if (EasyCount == 0) { Debug.LogWarning("MissionIntro: 미션 목록이나 미션 UI가 비어 있습니다."); return; }
+            int[] picks = IsValid(missionIndices) ? missionIndices : PickMissions(rng);
+            MissionDefinition[] bonusPool = view != null && view.MaxMissions > picks.Length
+                ? BonusMissionsFor(UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
+                : Array.Empty<MissionDefinition>();
+            int bonusPick = bonusPool.Length > 0 ? rng.Next(bonusPool.Length) : -1;
 
             Cancel();
             IsLocalTagger = isTagger;
             // 내가 술래면 술래 = 내 캐릭터. 도망자면 내 캐릭터를 술래에서 뺀다(다른 술래 정보는 그대로 둔다).
             if (isTagger) RoundRoles.Tagger = localPlayer;
             else if (RoundRoles.Tagger == localPlayer) RoundRoles.Tagger = null;
-            current = new MissionDefinition[picks.Length];
-            for (int i = 0; i < picks.Length; i++) current[i] = missionList[picks[i]];
+            current = new MissionDefinition[picks.Length + (bonusPick >= 0 ? 1 : 0)];
+            for (int i = 0; i < picks.Length; i++) current[i] = easyMissions[picks[i]];
+            bonusIndex = bonusPick >= 0 ? picks.Length : -1;
+            if (bonusPick >= 0) current[bonusIndex] = bonusPool[bonusPick];
+
+            // 룰렛: 쉬운 미션 줄은 쉬운 목록에서, 보너스 줄은 이 맵의 보너스 목록에서 돈다.
+            string[] easyTexts = Texts(easyMissions);
+            var reelItems = new string[current.Length][];
+            var targets = new int[current.Length];
+            for (int i = 0; i < picks.Length; i++) { reelItems[i] = easyTexts; targets[i] = picks[i]; }
+            if (bonusIndex >= 0) { reelItems[bonusIndex] = Texts(bonusPool); targets[bonusIndex] = bonusPick; }
+
             AllMissionsCleared = false;
             ApplyRole(isTagger);
-            running = StartCoroutine(Run(picks));
+            running = StartCoroutine(Run(reelItems, targets));
             IntroStarted?.Invoke();
         }
 
         private int[] PickMissions(System.Random rng)
         {
             var pool = new List<int>();
-            for (int i = 0; i < missionList.Length; i++) pool.Add(i);
-            var picks = new int[Count];
+            for (int i = 0; i < easyMissions.Length; i++) pool.Add(i);
+            var picks = new int[EasyCount];
             for (int i = 0; i < picks.Length; i++)
             {
                 int k = rng.Next(pool.Count);
@@ -171,12 +220,12 @@ namespace GameServer
 
         private bool IsValid(int[] indices)
         {
-            if (indices == null || indices.Length == 0 || indices.Length > Count) return false;
-            foreach (int i in indices) if (i < 0 || i >= missionList.Length) return false;
+            if (indices == null || indices.Length == 0 || indices.Length > EasyCount) return false;
+            foreach (int i in indices) if (i < 0 || i >= easyMissions.Length) return false;
             return true;
         }
 
-        private IEnumerator Run(int[] picks)
+        private IEnumerator Run(string[][] reelItems, int[] targets)
         {
             GameFlow.ControlsLocked = true;
 
@@ -187,15 +236,16 @@ namespace GameServer
             }
             else
             {
-                yield return view.PlayRoulette(MissionTexts(), picks, spinTime, resultHold);
+                yield return view.PlayRoulette(reelItems, targets, spinTime, resultHold);
                 var texts = new string[current.Length];
                 var progress = new string[current.Length];
                 for (int i = 0; i < current.Length; i++)
                 {
-                    texts[i] = current[i].text;
+                    texts[i] = RowText(i);
                     progress[i] = ProgressText(0f, current[i]);
                 }
                 view.ShowMissions(texts, progress);
+                for (int i = 0; i < current.Length; i++) view.SetRowBonus(i, i == bonusIndex);
             }
 
             yield return view.PlayCountdown(countdownFrom, () =>
@@ -247,7 +297,7 @@ namespace GameServer
                 int index = i;
                 var tracker = new MissionTracker();
                 tracker.ProgressChanged += (value, goal) =>
-                    view.SetMissionRow(index, current[index].text, ProgressText(value, current[index]), false);
+                    view.SetMissionRow(index, RowText(index), ProgressText(value, current[index]), false);
                 tracker.Cleared += () => HandleMissionCleared(index);
                 trackers.Add(tracker);
                 tracker.Begin(current[i], localPlayer);
@@ -263,28 +313,31 @@ namespace GameServer
         private void HandleMissionCleared(int index)
         {
             MissionDefinition m = current[index];
-            view.SetMissionRow(index, m.text, ProgressText(m.amount, m), true);
+            view.SetMissionRow(index, RowText(index), ProgressText(m.amount, m), true);
             view.PlayRowBounce(index);
             MissionCleared?.Invoke(index);
-            // 네트워크 게임이면 서버에 알린다. 시간 단축과 승패는 서버가 정한다.
-            if (network != null && network.InGame) network.ReportMissionCleared();
+            // 네트워크 게임이면 서버에 알린다. 시간 단축(쉬운 20초, 보너스 30초)과 승패는 서버가 정한다.
+            if (network != null && network.InGame) network.ReportMissionCleared(index == bonusIndex);
 
-            foreach (MissionTracker t in trackers) if (!t.IsCleared) return;
+            // 쉬운 미션을 다 하면 MISSION CLEAR (보너스는 안 해도 된다)
+            if (AllMissionsCleared) return;
+            for (int i = 0; i < trackers.Count; i++) if (i != bonusIndex && !trackers[i].IsCleared) return;
             AllMissionsCleared = true;
             view.ShowAllCleared();
             AllCleared?.Invoke();
         }
 
-        private static string ProgressText(float value, MissionDefinition m)
-        {
-            string unit = m.IsTimed ? "초" : "";
-            return $"{Mathf.FloorToInt(value)}/{Mathf.RoundToInt(m.amount)}{unit}";
-        }
+        private static string ProgressText(float value, MissionDefinition m) =>
+            $"{Mathf.FloorToInt(value)}/{Mathf.RoundToInt(m.amount)}{m.Unit}";
 
-        private string[] MissionTexts()
+        // 보너스 줄은 앞에 "보너스" 표시를 붙인다.
+        private string RowText(int index) =>
+            index == bonusIndex ? $"<b>보너스</b>  {current[index].text}" : current[index].text;
+
+        private static string[] Texts(MissionDefinition[] list)
         {
-            var texts = new string[missionList.Length];
-            for (int i = 0; i < texts.Length; i++) texts[i] = missionList[i].text;
+            var texts = new string[list.Length];
+            for (int i = 0; i < texts.Length; i++) texts[i] = list[i].text;
             return texts;
         }
     }

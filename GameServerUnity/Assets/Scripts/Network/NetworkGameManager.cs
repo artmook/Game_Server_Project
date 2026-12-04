@@ -481,10 +481,11 @@ namespace GameServer
         public void RequestStartGame() => Send("GAME|START");
 
         // 내 미션 하나를 끝냈다고 서버에 알린다. 횟수 제한·시간 단축·승패는 서버가 정한다.
-        public void ReportMissionCleared()
+        // 쉬운 미션은 GAME|MISSION(20초 단축), 보너스(어려운) 미션은 GAME|MISSION|BONUS(30초 단축)
+        public void ReportMissionCleared(bool bonus = false)
         {
             if (!InGame || MyId == TaggerId || localHealth == null || !localHealth.IsAlive) return;
-            Send("GAME|MISSION");
+            Send(bonus ? "GAME|MISSION|BONUS" : "GAME|MISSION");
         }
 
         // 결과 화면의 확인 버튼. 대기실(방 화면)로 돌아간다.

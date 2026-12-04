@@ -13,6 +13,13 @@ MissionDefinition / MissionTracker
    - ConsecutiveJumps: 끊지 않고 이어서 한 점프 수. 착지 후 ChainWindow 안에 다시 뛰어야 이어지고,
                        늦으면 0으로 돌아간다(도망치며 띄엄띄엄 뛴 점프로는 끝나지 않게).
 3. 진행도가 바뀌면 ProgressChanged, 목표에 닿으면 Cleared를 한 번 알린다.
+4. 맵 보너스 미션 (장소 판정은 MapMissionZones가 맵 오브젝트 이름으로 찾는다)
+   - FieldJumps     : 밭(작물·밭고랑) 위에서 점프한 횟수
+   - RockJump       : 바위 위에 서서 점프한 횟수
+   - FountainLaps   : 분수대 둘레를 한 방향으로 돈 바퀴 수
+   - TaggerSight    : 술래 시야 안(앞쪽·가까움·가리는 것 없음)에 이어서 있은 시간, 벗어나면 처음부터
+   - ParasolJump    : 파라솔 밑에서 점프한 횟수
+   - TreeStand      : 나무 위에 이어서 서 있은 시간, 내려오면 처음부터
 */
 
 using System;
@@ -21,7 +28,12 @@ using UnityEngine;
 namespace GameServer
 {
     // 숫자는 씬에 저장되는 값이라 고정한다. (1번은 지운 '공격' 미션 자리라 비워 둔다.)
-    public enum MissionGoal { Jump = 0, RunSeconds = 2, StandStillSeconds = 3, WalkOnlySeconds = 4, ConsecutiveJumps = 5 }
+    public enum MissionGoal
+    {
+        Jump = 0, RunSeconds = 2, StandStillSeconds = 3, WalkOnlySeconds = 4, ConsecutiveJumps = 5,
+        // 맵 보너스(어려운) 미션
+        FieldJumps = 10, RockJump = 11, FountainLaps = 12, TaggerSight = 13, ParasolJump = 14, TreeStand = 15,
+    }
 
     [Serializable]
     public class MissionDefinition
@@ -39,7 +51,11 @@ namespace GameServer
         }
 
         public bool IsTimed => goal == MissionGoal.RunSeconds || goal == MissionGoal.StandStillSeconds ||
-                               goal == MissionGoal.WalkOnlySeconds;
+                               goal == MissionGoal.WalkOnlySeconds || goal == MissionGoal.TaggerSight ||
+                               goal == MissionGoal.TreeStand;
+
+        // 진행도 뒤에 붙는 단위 ("3/5초", "1/3바퀴")
+        public string Unit => IsTimed ? "초" : goal == MissionGoal.FountainLaps ? "바퀴" : "";
     }
 
     public sealed class MissionTracker
@@ -50,6 +66,9 @@ namespace GameServer
         private bool wasGrounded = true;
 
         private MissionDefinition mission;
+        private Character player;
+        private float lapAngle;                    // 분수대: 돈 각도 합(도), 한 방향으로 돈 만큼만 남는다
+        private float lastAngle = float.NaN;
         private CharacterMove motor;
         private CharacterHealth health;
         private float progress;
@@ -69,6 +88,9 @@ namespace GameServer
             if (target == null || player == null) return;
 
             mission = target;
+            this.player = player;
+            lapAngle = 0f;
+            lastAngle = float.NaN;
             motor = player.GetComponent<CharacterMove>();
             health = player.GetComponent<CharacterHealth>();
             progress = 0f;
@@ -113,13 +135,42 @@ namespace GameServer
                     wasGrounded = motor.IsGrounded;
                     if (motor.IsGrounded && Time.time - chainTime > ChainWindow) ResetProgress();
                     break;
+                case MissionGoal.TaggerSight:
+                    if (MapMissionZones.InTaggerSight(player)) Add(dt); else ResetProgress();
+                    break;
+                case MissionGoal.TreeStand:
+                    if (motor.IsGrounded && MapMissionZones.IsStandingOn(player.transform, MapMissionZones.TreeKeys)) Add(dt);
+                    else ResetProgress();
+                    break;
+                case MissionGoal.FountainLaps:
+                    TickFountain();
+                    break;
             }
+        }
+
+        // 분수대 중심을 기준으로 돈 각도를 더한다. 반대로 돌면 빠진다. 멀리 떨어지면 세지 않는다.
+        private void TickFountain()
+        {
+            if (!MapMissionZones.TryGetFountain(out Vector3 center, out float radius)) return;
+            Vector3 d = player.transform.position - center;
+            d.y = 0f;
+            if (d.magnitude > radius) { lastAngle = float.NaN; return; }
+            float angle = Mathf.Atan2(d.z, d.x) * Mathf.Rad2Deg;
+            if (!float.IsNaN(lastAngle)) lapAngle += Mathf.DeltaAngle(lastAngle, angle);
+            lastAngle = angle;
+            float laps = Mathf.Abs(lapAngle) / 360f;
+            if (laps > progress) Add(laps - progress);
+            else if (laps < progress) { progress = laps; Report(); }
         }
 
         private void HandleJumped()
         {
             if (!CanCount()) return;
             if (mission.goal == MissionGoal.Jump) Add(1f);
+            // 장소 점프 미션: 뛰는 순간(아직 발이 닿아 있을 때) 그 장소에 있었는지 본다.
+            else if (mission.goal == MissionGoal.FieldJumps && MapMissionZones.IsOnField(player.transform.position)) Add(1f);
+            else if (mission.goal == MissionGoal.RockJump && MapMissionZones.IsStandingOn(player.transform, MapMissionZones.RockKeys)) Add(1f);
+            else if (mission.goal == MissionGoal.ParasolJump && MapMissionZones.IsUnderParasol(player.transform.position)) Add(1f);
             else if (mission.goal == MissionGoal.ConsecutiveJumps)
             {
                 // 첫 점프이거나 착지 후 ChainWindow 안이면 이어진다. Tick이 늦은 점프를 이미 0으로 돌려놓는다.

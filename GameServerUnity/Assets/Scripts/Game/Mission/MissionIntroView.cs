@@ -123,7 +123,14 @@ namespace GameServer
 
         public IEnumerator PlayRoulette(string[] items, int[] targets, float spinTime, float holdTime)
         {
-            int n = items.Length;
+            var perReel = new string[targets.Length][];
+            for (int i = 0; i < perReel.Length; i++) perReel[i] = items;
+            return PlayRoulette(perReel, targets, spinTime, holdTime);
+        }
+
+        // 줄마다 다른 목록으로 돌린다 (예: 쉬운 미션 줄 2개 + 맵 보너스 미션 줄 1개).
+        public IEnumerator PlayRoulette(string[][] reelItems, int[] targets, float spinTime, float holdTime)
+        {
             int count = Mathf.Min(targets.Length, reels.Length);
             var start = new int[count];
             var end = new int[count];
@@ -136,6 +143,7 @@ namespace GameServer
 
             for (int r = 0; r < count; r++)
             {
+                int n = reelItems[r].Length;
                 start[r] = visualRandom.Next(n);
                 end[r] = start[r] + (spinLoops + r) * n + Mod(targets[r] - start[r], n);
                 stopAt[r] = Mathf.Max(0.6f, spinTime - (count - 1 - r) * reelStagger);   // 첫 번째 줄(왼쪽)부터 차례로 멈춘다.
@@ -154,7 +162,7 @@ namespace GameServer
                     if (t >= stopAt[r])
                     {
                         settled[r] = true;
-                        LayoutReel(reels[r], items, end[r], true);
+                        LayoutReel(reels[r], reelItems[r], end[r], true);
                         TMP_Text center = CenterSlot(reels[r], end[r]);
                         if (center) Bounce(center.rectTransform, 0.18f, 0.35f);
                         continue;
@@ -163,7 +171,7 @@ namespace GameServer
                     float p = ReelPosition(start[r], end[r], t, stopAt[r]);
                     int tick = Mathf.RoundToInt(p);
                     if (tick != lastTick[r]) { lastTick[r] = tick; punch = 0f; }
-                    LayoutReel(reels[r], items, p, false);
+                    LayoutReel(reels[r], reelItems[r], p, false);
                 }
 
                 // 칸이 바뀔 때마다 틀이 톡톡 튄다(느려질수록 뜸해진다).
@@ -173,7 +181,7 @@ namespace GameServer
             }
 
             for (int r = 0; r < count; r++)
-                if (!settled[r]) LayoutReel(reels[r], items, end[r], true);
+                if (!settled[r]) LayoutReel(reels[r], reelItems[r], end[r], true);
             if (rouletteFrame) rouletteFrame.localScale = Vector3.one;
 
             // 다 멈추면 걸린 미션 3개가 같이 두근두근 뛴다(잭팟 느낌).
@@ -268,6 +276,37 @@ namespace GameServer
                 ? ""
                 : $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(c)}>{progress}</color></size>";
             row.text.text = cleared ? $"<color=#{ColorUtility.ToHtmlStringRGB(clearColor)}>{mission}</color>{tail}" : mission + tail;
+        }
+
+        // 보너스(어려운) 미션 줄: 주황색 반투명 칸을 줄 뒤에 깔아 구분한다. 일반 줄이면 칸을 숨긴다.
+        [SerializeField] private Color bonusRowColor = new Color(1f, 0.55f, 0.12f, 0.32f);
+
+        public void SetRowBonus(int index, bool bonus)
+        {
+            if (missionRows == null || index < 0 || index >= missionRows.Length || !missionRows[index].root) return;
+            RectTransform root = missionRows[index].root;
+            Transform existing = root.Find("BonusBg");
+            if (!bonus) { if (existing) existing.gameObject.SetActive(false); return; }
+
+            Image bg;
+            if (existing) bg = existing.GetComponent<Image>();
+            else
+            {
+                var go = new GameObject("BonusBg", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+                go.GetComponent<LayoutElement>().ignoreLayout = true;   // 줄의 레이아웃에 끼어들지 않게
+                var rt = (RectTransform)go.transform;
+                rt.SetParent(root, false);
+                rt.SetAsFirstSibling();                                // 글자 뒤에 깔린다
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = new Vector2(-10f, -4f);
+                rt.offsetMax = new Vector2(10f, 4f);
+                bg = go.GetComponent<Image>();
+                bg.raycastTarget = false;
+                if (missionRows[index].bullet) { bg.sprite = missionRows[index].bullet.sprite; bg.type = Image.Type.Sliced; }
+            }
+            bg.gameObject.SetActive(true);
+            bg.color = bonusRowColor;
         }
 
         // 한 줄 클리어 순간 "또잉"

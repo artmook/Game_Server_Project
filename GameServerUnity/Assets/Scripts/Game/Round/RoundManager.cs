@@ -229,12 +229,12 @@ namespace GameServer
             pendingEnd = StartCoroutine(EndAfter(endDelay));
         }
 
-        // 오프라인: 미션 1개마다 남은 시간 20초 단축 (서버 규칙과 같다)
+        // 오프라인: 쉬운 미션은 20초, 보너스(어려운) 미션은 30초 단축 (서버 규칙과 같다)
         private void HandleLocalMissionCleared(int index)
         {
             if (Online || !running || ended || intro == null || intro.IsLocalTagger) return;
             if (localPlayer != null && !localPlayer.IsAlive) return;
-            remaining = Mathf.Max(0f, remaining - 20f);   // 0이 되면 Update가 끝낸다.
+            remaining = Mathf.Max(0f, remaining - (intro.IsBonusMission(index) ? 30f : 20f));   // 0이 되면 Update가 끝낸다.
         }
 
         private IEnumerator EndAfter(float delay)
