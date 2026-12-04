@@ -5,11 +5,11 @@ MapMissionZones (맵 보너스 미션의 장소 판정)
 
 맵을 고치지 않고, 씬에 있는 오브젝트 이름으로 장소를 찾는다. 씬이 바뀌면 처음 물어볼 때 다시 찾는다.
 - 밭     (농장)   : 이름에 "Crop_" 또는 "Dirt_Lanes"가 들어간 오브젝트의 영역 위
-- 바위   (농장)   : 발밑 콜라이더(또는 그 부모) 이름에 "Rock"
+- 나무   (농장)   : 발밑 콜라이더(또는 그 부모) 이름에 "Palm"/"Tree"
+- 바위   (해변)   : 발밑 콜라이더(또는 그 부모) 이름에 "Rock" (단, "Bush" 덤불은 제외: Rockside_Bush)
 - 분수대 (도시)   : 이름에 "Fountain"/"분수"가 들어간 오브젝트. 없으면 광장 가운데 "Monument" 오브젝트
 - 술래 시야 (도시): 술래 앞쪽 55도 안, 25m 이내, 사이를 가리는 것이 없을 때
 - 파라솔 (해변)   : 이름에 "Umbrella"/"Parasol"이 들어간 오브젝트 아래
-- 나무   (해변)   : 발밑 콜라이더(또는 그 부모) 이름에 "Palm"/"Tree"
 장소 오브젝트 이름이 바뀌면 아래 키워드만 고치면 된다.
 */
 
@@ -24,6 +24,7 @@ namespace GameServer
     {
         public static readonly string[] RockKeys = { "Rock" };
         public static readonly string[] TreeKeys = { "Palm", "Tree" };
+        private static readonly string[] ExcludeKeys = { "Bush" };   // 이름에 Rock이 들어가도 덤불은 바위가 아니다
         private static readonly string[] FieldKeys = { "Crop_", "Dirt_Lanes" };
         private static readonly string[] FountainKeys = { "Fountain", "분수" };
         private static readonly string[] FountainFallbackKeys = { "Monument" };
@@ -126,7 +127,10 @@ namespace GameServer
             }
             if (ground == null) return false;
             for (Transform t = ground.transform; t != null; t = t.parent)
+            {
+                if (HasKey(t.name, ExcludeKeys)) return false;
                 if (HasKey(t.name, keys)) return true;
+            }
             return false;
         }
 
