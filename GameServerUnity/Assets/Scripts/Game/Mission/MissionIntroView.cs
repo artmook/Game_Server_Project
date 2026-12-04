@@ -79,6 +79,36 @@ namespace GameServer
         private const float FadeTime = 0.35f;
 
         private readonly System.Random visualRandom = new System.Random();
+
+        // ───────────── 보너스 줄 (룰렛·미션 표시 주황색) ─────────────
+        [Header("보너스 미션")]
+        [SerializeField] private Color bonusSlotColor = new Color(1f, 0.72f, 0.38f);    // 도는 동안 보너스 줄 글자
+        [SerializeField] private Color bonusAccent = new Color(1f, 0.55f, 0.12f);       // 멈춘 보너스 미션 글자
+        [SerializeField] private Color bonusReelBackground = new Color(1f, 0.55f, 0.12f, 0.22f);
+        private int bonusReel = -1;
+        private readonly Dictionary<Image, Color> reelBackgroundDefaults = new Dictionary<Image, Color>();
+
+        // 룰렛에서 index번째 줄을 보너스 줄(주황색)로 표시한다. -1이면 모두 보통 줄.
+        public void SetBonusReel(int index)
+        {
+            bonusReel = index;
+            Transform parent = rouletteFrame ? rouletteFrame : rouletteGroup ? rouletteGroup.transform : null;
+            if (parent == null || reels == null) return;
+            for (int r = 0; r < reels.Length; r++)
+            {
+                var bg = FindDeep(parent, $"ReelBackground{r}")?.GetComponent<Image>();
+                if (bg == null) continue;
+                if (!reelBackgroundDefaults.ContainsKey(bg)) reelBackgroundDefaults[bg] = bg.color;
+                bg.color = r == bonusReel ? bonusReelBackground : reelBackgroundDefaults[bg];
+            }
+        }
+
+        private static Transform FindDeep(Transform parent, string name)
+        {
+            foreach (Transform t in parent.GetComponentsInChildren<Transform>(true))
+                if (t.name == name) return t;
+            return null;
+        }
         private readonly Dictionary<RectTransform, Coroutine> bounces = new Dictionary<RectTransform, Coroutine>();
         private Vector2 labelHome;
         private bool initialized;
@@ -219,6 +249,7 @@ namespace GameServer
         // p: 가운데에 오는 미션 번호(실수). 정수가 아니면 두 칸 사이를 지나는 중이다.
         private void LayoutReel(Reel reel, string[] items, float p, bool settled)
         {
+            bool bonus = bonusReel >= 0 && reels != null && bonusReel < reels.Length && reels[bonusReel] == reel;
             int n = items.Length;
             int first = Mathf.FloorToInt(p) - reel.slots.Length / 2;
             int centerIndex = Mathf.RoundToInt(p);
@@ -234,7 +265,7 @@ namespace GameServer
                 slot.rectTransform.anchoredPosition = new Vector2(0f, offset * slotHeight);
                 if (!settled || j != centerIndex)
                     slot.rectTransform.localScale = Vector3.one * Mathf.Lerp(1f, 0.8f, Mathf.Clamp01(dist));
-                slot.color = settled && j == centerIndex ? accent : slotColor;
+                slot.color = settled && j == centerIndex ? (bonus ? bonusAccent : accent) : (bonus ? bonusSlotColor : slotColor);
                 // 위아래 칸은 반 칸만 벗어나도 완전히 투명하게 한다.
                 // (줄 상자가 한 칸보다 커서, 흐리게라도 보이면 상자 경계에 반쯤 잘린 글자가 깨져 보인다.)
                 slot.alpha = Mathf.Clamp01(1f - dist * neighborFade);
@@ -272,6 +303,7 @@ namespace GameServer
             Color c = cleared ? clearColor : accent;
             if (row.bullet) row.bullet.color = c;
             if (!row.text) return;
+            FitRowText(row.text);
             string tail = string.IsNullOrEmpty(progress)
                 ? ""
                 : $"  <size=80%><color=#{ColorUtility.ToHtmlStringRGB(c)}>{progress}</color></size>";
@@ -307,6 +339,22 @@ namespace GameServer
             }
             bg.gameObject.SetActive(true);
             bg.color = bonusRowColor;
+        }
+
+        // 긴 미션 글자가 미션 칸 밖으로 튀어나가지 않게, 칸 너비에 맞춰 글자 크기를 줄인다(최소 원래의 55%).
+        private readonly Dictionary<TMP_Text, float> rowFontSizes = new Dictionary<TMP_Text, float>();
+
+        private void FitRowText(TMP_Text text)
+        {
+            if (!rowFontSizes.TryGetValue(text, out float size))
+            {
+                size = text.enableAutoSizing ? text.fontSizeMax : text.fontSize;
+                rowFontSizes[text] = size;
+            }
+            text.enableAutoSizing = true;
+            text.fontSizeMax = size;
+            text.fontSizeMin = size * 0.55f;
+            text.overflowMode = TextOverflowModes.Ellipsis;   // 최소 크기로도 넘치면 … 로 자른다
         }
 
         // 한 줄 클리어 순간 "또잉"

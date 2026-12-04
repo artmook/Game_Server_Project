@@ -14,6 +14,8 @@ namespace GameServer
         [Header("Spawn Settings")]
         [SerializeField] private Transform[] spawnPoints;
         [SerializeField] private float spawnScatterRadius = 5f;
+        [Tooltip("켜면 AI를 스폰 지점 근처가 아니라 맵 전체(NavMesh)에 고르게 놓는다. 시작 전에 한곳에 몰려 있다가 퍼지는 것을 막는다.")]
+        [SerializeField] private bool spreadAIAcrossMap = true;
 
         [Header("Settings")]
         [SerializeField] private int aiCount = 30;
@@ -150,8 +152,8 @@ namespace GameServer
                 Vector3 candidate = Vector3.zero;
                 bool foundPoint = false;
 
-                // 스폰 위치 등록되어 있으면 랜덤 선택
-                if (spawnPoints != null && spawnPoints.Length > 0)
+                // 스폰 위치 등록되어 있으면 랜덤 선택 (맵 전체에 퍼뜨리는 설정이면 건너뛴다)
+                if (!spreadAIAcrossMap && spawnPoints != null && spawnPoints.Length > 0)
                 {
                     Transform randomSpawnPoint = spawnPoints[UnityEngine.Random.Range(0, spawnPoints.Length)];
                     if (randomSpawnPoint != null)

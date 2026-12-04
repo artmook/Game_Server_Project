@@ -237,6 +237,7 @@ namespace GameServer
             }
             else
             {
+                view.SetBonusReel(bonusIndex);   // 보너스 줄은 룰렛에서도 주황색
                 yield return view.PlayRoulette(reelItems, targets, spinTime, resultHold);
                 var texts = new string[current.Length];
                 var progress = new string[current.Length];

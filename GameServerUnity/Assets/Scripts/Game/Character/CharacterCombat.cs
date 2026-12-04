@@ -9,6 +9,8 @@ namespace GameServer
         [SerializeField] private float cooldown = 2f;
         [SerializeField] private float wrongHitCooldown = 8f;   // AI를 잘못 때리면 이만큼 기다린다 (오인 공격 페널티)
         [SerializeField] private float attackRange = 3f;      // 공격 사거리
+        [Tooltip("조준 보정 반경(m). 조준선이 살짝 빗나가도 이 굵기 안이면 맞힌다. 0이면 끔")]
+        [SerializeField] private float aimAssistRadius = 0.5f;
         [SerializeField] private float maxAimDistance = 50f;  // 카메라 Ray 길이
         [SerializeField] private LayerMask hittableLayers = ~0;
         [SerializeField] private bool canDealDamage = true;
@@ -67,6 +69,26 @@ namespace GameServer
             return true;
         }
 
+        private bool TryAimAssist(Ray ray, out RaycastHit result)
+        {
+            result = default;
+            int count = Physics.SphereCastNonAlloc(ray, aimAssistRadius, hitBuffer, maxAimDistance,
+                                                   hittableLayers, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = hitBuffer[i];
+                if (hit.collider.transform.IsChildOf(transform)) continue;
+                if (hit.distance <= 0f) continue;   // 시작부터 겹친 콜라이더(카메라 주변)는 뺀다
+                if (hit.distance < best) { best = hit.distance; result = hit; found = true; }
+            }
+            if (!found) return false;
+            IDamageable target = result.collider.GetComponentInParent<IDamageable>();
+            if (target == null || !target.IsAlive) return false;   // 가장 먼저 걸린 것이 벽이면 실패
+            return Vector3.Distance(transform.position, result.point) <= attackRange;
+        }
+
         private void TryHit(Ray ray)
         {
             int count = Physics.RaycastNonAlloc(ray, hitBuffer, maxAimDistance,
@@ -87,12 +109,17 @@ namespace GameServer
                     found = true;
                 }
             }
-            if (!found) return;
+            IDamageable target = null;
+            if (found && Vector3.Distance(transform.position, closest.point) <= attackRange)   // 사거리
+                target = closest.collider.GetComponentInParent<IDamageable>();
 
-            // 사거리
-            if (Vector3.Distance(transform.position, closest.point) > attackRange) return;
-
-            IDamageable target = closest.collider.GetComponentInParent<IDamageable>();
+            // 조준 보정: 조준선(가는 선)이 아슬아슬하게 빗나갔으면 조금 굵은 선(aimAssistRadius)으로 한 번 더 본다.
+            // 벽이 먼저 걸리면 맞히지 않고, 사거리 밖이나 뒤쪽은 그대로 안 맞는다.
+            if ((target == null || !target.IsAlive) && aimAssistRadius > 0f && TryAimAssist(ray, out RaycastHit assisted))
+            {
+                closest = assisted;
+                target = assisted.collider.GetComponentInParent<IDamageable>();
+            }
             if (target == null || !target.IsAlive) return;
 
             target.TakeHit(new HitInfo(gameObject, closest.point, closest.normal));

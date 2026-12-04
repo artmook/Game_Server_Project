@@ -69,6 +69,7 @@ namespace GameServer
         {
             feverOn = on;
             feverTime = 0f;
+            if (!feverText && on) CreateFeverText();   // 씬에 연결된 글자가 없는 맵(농장·도시)에서도 보이게
             if (!feverText) return;
             feverText.gameObject.SetActive(on);
             feverText.rectTransform.localScale = Vector3.one;
@@ -83,6 +84,32 @@ namespace GameServer
             float wave = 0.5f + 0.5f * Mathf.Cos(feverTime * feverBlinkPerSecond * Mathf.PI * 2f);
             SetFeverAlpha(Mathf.Lerp(feverMinAlpha, 1f, wave));
             feverText.rectTransform.localScale = Vector3.one * Mathf.Lerp(1f, feverPulseScale, wave);
+        }
+
+        // 피버 글자가 연결되지 않은 씬: 남은 시간 글자를 복사해 바로 아래에 "FEVER TIME!"을 만든다.
+        private void CreateFeverText()
+        {
+            if (!timerText) return;
+            Transform parent = timerRoot ? timerRoot.parent : timerText.transform.parent;
+            TMP_Text t = Instantiate(timerText, parent);
+            t.name = "FeverText (Runtime)";
+            t.text = "FEVER TIME!";
+            t.color = new Color(0.3f, 1f, 0.4f);
+            t.fontStyle = FontStyles.Bold;
+            t.enableAutoSizing = false;
+            t.fontSize = timerText.fontSize * 0.8f;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.alignment = TextAlignmentOptions.Center;
+            var rt = t.rectTransform;
+            RectTransform anchor = timerRoot ? timerRoot : timerText.rectTransform;
+            rt.anchorMin = anchor.anchorMin;
+            rt.anchorMax = anchor.anchorMax;
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.sizeDelta = new Vector2(Mathf.Max(anchor.rect.width, 420f), t.fontSize * 1.3f);
+            // 남은 시간 상자의 아래쪽 가장자리 바로 밑
+            rt.anchoredPosition = anchor.anchoredPosition + new Vector2(0f, -anchor.rect.height * anchor.pivot.y - 6f);
+            foreach (var g in t.GetComponentsInChildren<UnityEngine.UI.Graphic>()) if (g != t) g.enabled = false;
+            feverText = t;
         }
 
         private void SetFeverAlpha(float a)

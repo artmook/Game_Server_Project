@@ -46996,7 +46996,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::GameServer.CharacterCombat
   cooldown: 3
   wrongHitCooldown: 8
-  attackRange: 6.5
+  attackRange: 5.5
   maxAimDistance: 50
   hittableLayers:
     serializedVersion: 2
