@@ -33,6 +33,33 @@ namespace GameServer
             return triCount > 0;
         }
 
+        // ───────────── 갇힌 곳 제외 ─────────────
+        // NavMesh에는 벽 사이·수풀 속·물체 위처럼 본 맵과 이어지지 않은 작은 조각이 있다.
+        // 기준점(플레이어 시작 위치)에서 길이 이어지는 곳만 "갈 수 있는 곳"으로 본다.
+        private static bool hasAnchor;
+        private static Vector3 anchor;
+        private static readonly NavMeshPath path = new NavMeshPath();
+
+        public static void SetAnchor(Vector3 position)
+        {
+            hasAnchor = NavMesh.SamplePosition(position, out NavMeshHit hit, 5f, NavMesh.AllAreas);
+            if (hasAnchor) anchor = hit.position;
+        }
+
+        public static bool IsReachable(Vector3 point)
+        {
+            if (!hasAnchor) return true;
+            return NavMesh.CalculatePath(anchor, point, NavMesh.AllAreas, path) && path.status == NavMeshPathStatus.PathComplete;
+        }
+
+        // 본 맵과 이어진 곳에서만 무작위 위치를 고른다. 몇 번 해도 못 찾으면 아무 곳이나 준다.
+        public static bool TryGetReachableRandomPoint(out Vector3 point, int attempts = 8)
+        {
+            for (int i = 0; i < attempts; i++)
+                if (TryGetRandomPoint(out point) && IsReachable(point)) return true;
+            return TryGetRandomPoint(out point);
+        }
+
         public static bool TryGetRandomPoint(out Vector3 point)
         {
             point = Vector3.zero;

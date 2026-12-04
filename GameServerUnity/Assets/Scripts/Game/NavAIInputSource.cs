@@ -212,7 +212,7 @@ namespace GameServer
         private void PickNewDestination()
         {
             // 맵 전체에서 넓게 랜덤 위치
-            if (NavMeshRandom.TryGetRandomPoint(out Vector3 globalDest))
+            if (NavMeshRandom.TryGetReachableRandomPoint(out Vector3 globalDest))   // 갇힌 곳으로는 가지 않는다
             {
                 if (agent.SetDestination(globalDest))
                 {

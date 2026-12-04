@@ -65,6 +65,10 @@ namespace GameServer
                 UnityEngine.Random.InitState(seed.Value);
                 BuildPlayerSpawnPositions();
             }
+            // AI가 벽 사이·수풀 속 같은 갇힌 곳에 생기지 않게, 플레이어 시작 위치와 길이 이어진 곳만 쓴다.
+            if (playerSpawnPositions.Count > 0) NavMeshRandom.SetAnchor(playerSpawnPositions[0]);
+            else if (HasSpawnPoints() && spawnPoints[0] != null) NavMeshRandom.SetAnchor(spawnPoints[0].position);
+            else if (localPlayer != null) NavMeshRandom.SetAnchor(localPlayer.transform.position);
             for (int i = 0; i < aiCount; i++) Spawn_AI(seed.HasValue);
 
             IsPlaying = true;
@@ -168,6 +172,9 @@ namespace GameServer
                     foundPoint = NavMeshRandom.TryGetRandomPoint(out candidate);
                 }
 
+                // 갇힌 곳(본 맵과 길이 안 이어진 NavMesh 조각)이나 벽·수풀 콜라이더 안이면 다시 고른다.
+                if (foundPoint && (!NavMeshRandom.IsReachable(candidate) || IsBlocked(candidate))) foundPoint = false;
+
                 if (foundPoint)
                 {
                     bool tooClose = false;
@@ -216,6 +223,20 @@ namespace GameServer
             Quaternion rotation = Quaternion.Euler(0f, UnityEngine.Random.Range(0f, 360f), 0f);
             Character ai = aiPool.Spawn(position, rotation);
             activeAI.Add(ai);
+        }
+
+        // 캐릭터 크기의 캡슐이 벽·수풀·물체 콜라이더와 겹치면 막힌 자리다. (캐릭터끼리는 무시)
+        private static readonly Collider[] overlapBuffer = new Collider[16];
+
+        private static bool IsBlocked(Vector3 feet)
+        {
+            const float radius = 0.35f;
+            Vector3 bottom = feet + Vector3.up * (radius + 0.3f);   // 바닥·완만한 경사는 닿지 않게 30cm 띄운다
+            Vector3 top = feet + Vector3.up * 1.6f;
+            int count = Physics.OverlapCapsuleNonAlloc(bottom, top, radius, overlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (overlapBuffer[i].GetComponentInParent<Character>() == null) return true;
+            return false;
         }
 
         private void Handle_Player_Died(Character _) => RefreshRemainingPlayers();
