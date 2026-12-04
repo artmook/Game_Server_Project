@@ -19,6 +19,7 @@ Test (에디터 전용, 서버 없이 클라이언트 기능 시험)
 4. 단축키: F1 시작 연출 다시 보기 / F2 술래·도망자 바꿔서 다시 보기 (F1·F2는 봇도 새로 만든다)
            F3 가장 가까운 AI를 내가 처치 / F4 가장 가까운 플레이어 봇을 내가 처치 (둘 다 술래일 때만)
            F5 라운드 남은 시간을 10초로 (도망자 승리 결과 화면 시험)
+           F8 왼쪽 아래 테스트 안내 숨기기/보이기
            술래 승리 결과 화면: 술래로 F4를 봇 수만큼 누르면 된다.
            ESC 마우스 풀기
 
@@ -115,6 +116,7 @@ namespace GameServer
             }
             if (k.f3Key.wasPressedThisFrame) KillNearestAI();
             if (k.f4Key.wasPressedThisFrame) KillNearestBot();
+            if (k.f8Key.wasPressedThisFrame) showHelp = !showHelp;   // 왼쪽 아래 테스트 안내 켜기/끄기
             if (k.f5Key.wasPressedThisFrame)
             {
                 if (round != null && round.IsRunning) round.SetRemaining(10f);
@@ -288,12 +290,13 @@ namespace GameServer
         private void OnGUI()
         {
             if (!applied || !showHelp) return;
-            const float w = 330f, h = 138f;
+            const float w = 330f, h = 160f;
             GUILayout.BeginArea(new Rect(10f, Screen.height - h - 10f, w, h), GUI.skin.box);
             GUILayout.Label($"[테스트] 지금 역할: {(playAsTagger ? "술래" : "도망자")}");
             GUILayout.Label("F1 연출 다시 보기   F2 술래·도망자 전환");
             GUILayout.Label("F3 AI 처치   F4 플레이어 봇 처치 (술래일 때)");
             GUILayout.Label("F5 남은 시간 10초로");
+            GUILayout.Label("F8 이 안내 숨기기/보이기");
             GUILayout.Label("끄기: 인스펙터에서 Test 체크 해제");
             GUILayout.EndArea();
         }

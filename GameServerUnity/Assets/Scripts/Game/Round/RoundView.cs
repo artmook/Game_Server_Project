@@ -28,6 +28,12 @@ namespace GameServer
         [SerializeField] private float warningSeconds = 30f;
         [SerializeField] private float pulseSeconds = 10f;
 
+        [Header("피버타임 (타이머 밑, Tools > 피버타임 UI 만들기)")]
+        [SerializeField] private TMP_Text feverText;
+        [SerializeField, Min(0.1f)] private float feverBlinkPerSecond = 2.5f;
+        [SerializeField, Range(0f, 1f)] private float feverMinAlpha = 0.25f;
+        [SerializeField, Min(1f)] private float feverPulseScale = 1.08f;
+
         [Header("결과 화면")]
         [SerializeField] private CanvasGroup resultGroup;
         [SerializeField] private RectTransform resultPanel;
@@ -43,12 +49,47 @@ namespace GameServer
         private int lastWholeSecond = -1;
         private Coroutine timerPulse;
         private Coroutine resultAnim;
+        private bool feverOn;
+        private float feverTime;
 
         public Button ExitButton => exitButton;
 
         private void Awake()
         {
-            if (Application.isPlaying) HideResult();   // 편집 화면 미리보기는 실행할 때 숨긴다.
+            if (Application.isPlaying)
+            {
+                HideResult();   // 편집 화면 미리보기는 실행할 때 숨긴다.
+                SetFever(false);
+            }
+        }
+
+        // ───────────── 피버타임 ─────────────
+
+        public void SetFever(bool on)
+        {
+            feverOn = on;
+            feverTime = 0f;
+            if (!feverText) return;
+            feverText.gameObject.SetActive(on);
+            feverText.rectTransform.localScale = Vector3.one;
+            SetFeverAlpha(1f);
+        }
+
+        private void Update()
+        {
+            if (!feverOn || !feverText) return;
+            feverTime += Time.unscaledDeltaTime;
+            // 깜빡임: 1 → feverMinAlpha → 1 … , 밝을 때 살짝 커진다.
+            float wave = 0.5f + 0.5f * Mathf.Cos(feverTime * feverBlinkPerSecond * Mathf.PI * 2f);
+            SetFeverAlpha(Mathf.Lerp(feverMinAlpha, 1f, wave));
+            feverText.rectTransform.localScale = Vector3.one * Mathf.Lerp(1f, feverPulseScale, wave);
+        }
+
+        private void SetFeverAlpha(float a)
+        {
+            Color c = feverText.color;
+            c.a = a;
+            feverText.color = c;
         }
 
         // ───────────── 타이머 ─────────────

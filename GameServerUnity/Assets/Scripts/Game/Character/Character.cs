@@ -26,6 +26,8 @@ namespace GameServer
             combat = GetComponent<CharacterCombat>();
             health = GetComponent<CharacterHealth>();
             commandSource = GetComponent<ICommandSource>();
+            // 술래/도망자 겉모습(모델·케이크)과 공격 가능 여부, 휘두르기 이펙트
+            if (GetComponent<RoleAppearance>() == null) gameObject.AddComponent<RoleAppearance>();
         }
 
         private void OnEnable() => health.Died += HandleDied;

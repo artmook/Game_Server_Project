@@ -23,8 +23,10 @@ namespace GameServer
         public bool IsPenalized { get; private set; }   // 이번 쿨타임이 패널티(오인 공격 등)로 늘어났는지
         public float CooldownRemaining => cooldownRemaining;
         public bool IsReady => cooldownRemaining <= 0f;
-        // false: attack animation/cooldown only, no hit (MissionIntro turns this off for non-taggers)
+        // false: 공격 자체를 못 한다(모션·이펙트·쿨타임 없음). MissionIntro가 도망자일 때 끈다.
         public bool CanDealDamage { get => canDealDamage; set => canDealDamage = value; }
+        // false: 공격 불가. RoleAppearance가 술래가 아닐 때 끈다(대기실 포함).
+        public bool AttackEnabled { get; set; } = true;
 
         public event Action AttackPerformed;
         public event Action<IDamageable> TargetHit;
@@ -49,19 +51,17 @@ namespace GameServer
 
         public bool TryAttack(in CharacterCommand command, CharacterAnimator characterAnimator)
         {
-            if (!IsReady) return false;
+            // 술래만 공격한다. 도망자·AI는 클릭해도 공격 모션이 나오지 않는다.
+            if (!IsReady || !canDealDamage || !AttackEnabled) return false;
 
-            // 도망자(canDealDamage 꺼짐): 공격 동작만 하고 쿨타임은 없다.
-            if (canDealDamage)
-            {
-                cooldownRemaining = cooldown;
-                currentDuration = cooldown;
-                IsPenalized = false;
-            }
+            cooldownRemaining = cooldown;
+            currentDuration = cooldown;
+            IsPenalized = false;
+
             characterAnimator.PlayAttack();
             AttackPerformed?.Invoke();
 
-            if (canDealDamage && command.HasAim)
+            if (command.HasAim)
                 TryHit(command.AimRay);
 
             return true;

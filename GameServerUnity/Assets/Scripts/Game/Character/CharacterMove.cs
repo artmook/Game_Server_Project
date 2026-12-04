@@ -35,7 +35,9 @@ namespace GameServer
         private readonly RaycastHit[] probeHits = new RaycastHit[8];
 
         public float WalkSpeed => walkSpeed;
-        public float RunSpeed => runSpeed;
+        public float RunSpeed => runSpeed * RunSpeedMultiplier;
+        // 술래는 RoleAppearance가 1.2로 올린다(달리기만).
+        public float RunSpeedMultiplier { get; set; } = 1f;
         public bool IsGrounded => grounded;
         public float PlanarSpeed { get; private set; }
         public event Action Jumped; // 네트워크 JUMP 송신용
@@ -136,7 +138,7 @@ namespace GameServer
                 moveDirection.Normalize();
 
             bool hasInput = moveDirection.sqrMagnitude > 0.0001f;
-            float speed = hasInput ? (run ? runSpeed : walkSpeed) : 0f;
+            float speed = hasInput ? (run ? RunSpeed : walkSpeed) : 0f;
             Vector3 planarVelocity = moveDirection * speed;
             PlanarSpeed = planarVelocity.magnitude;
 

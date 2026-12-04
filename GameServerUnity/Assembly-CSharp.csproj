@@ -81,12 +81,16 @@
     <Compile Include="Assets\Scripts\Game\Mission\GameFlow.cs" />
     <Compile Include="Assets\Scripts\Game\Character\CharacterPool.cs" />
     <Compile Include="Assets\Scripts\Game\Mission\MissionIntro.cs" />
+    <Compile Include="Assets\Scripts\Game\Character\RoleAppearanceSettings.cs" />
     <Compile Include="Assets\Scripts\Network\RemoteCommandSource.cs" />
     <Compile Include="Assets\Scripts\Game\Effects\DizzyStars.cs" />
     <Compile Include="Assets\Scripts\Game\ICommandSource.cs" />
+    <Compile Include="Assets\Scripts\Game\Character\SwingSlash.cs" />
     <Compile Include="Assets\TutorialInfo\Scripts\Readme.cs" />
+    <Compile Include="Assets\Scripts\Game\Character\RoleAppearance.cs" />
     <Compile Include="Assets\Scripts\Game\Character\Character.cs" />
     <Compile Include="Assets\Scripts\Network\ServerConnection.cs" />
+    <Compile Include="Assets\Scripts\Game\Round\FeverTime.cs" />
     <Compile Include="Assets\Scripts\Game\Character\CharacterHealth.cs" />
     <Compile Include="Assets\Scripts\Game\Mission\MissionTracker.cs" />
     <Compile Include="Assets\Scripts\Game\UIView.cs" />
@@ -95,6 +99,7 @@
     <Compile Include="Assets\Scripts\Game\UIPresent.cs" />
     <Compile Include="Assets\Scripts\Game\Test.cs" />
     <Compile Include="Assets\Scripts\Game\Character\CharacterMove.cs" />
+    <Compile Include="Assets\Scripts\Audio\GameAudio.cs" />
     <Compile Include="Assets\maanetorn\Farm Game UI - Simple 2D UI\Script\CustomButton.cs" />
     <Compile Include="Assets\Scripts\Game\Round\RoundManager.cs" />
     <Compile Include="Assets\Scripts\Game\HitEffectPool.cs" />
@@ -107,6 +112,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Assets\TextMesh Pro\Shaders\TMPro.cginc" />
+    <None Include="Assets\Shaders\FeverRim.shader" />
     <None Include="Assets\TextMesh Pro\Shaders\TMP_SDF-Mobile Overlay.shader" />
     <None Include="Assets\maanetorn\Farm Game UI - Simple 2D UI\Third-Party Notices.txt" />
     <None Include="Assets\TextMesh Pro\Shaders\TMP_SDF-Mobile-2-Pass.shader" />
@@ -133,6 +139,7 @@
     <None Include="Assets\TextMesh Pro\Shaders\TMP_Bitmap-Mobile.shader" />
     <None Include="Assets\Shaders\DustPuff.shader" />
     <None Include="Assets\TextMesh Pro\Fonts\LiberationSans - OFL.txt" />
+    <None Include="Assets\Shaders\SwingSlash.shader" />
     <None Include="Assets\TextMesh Pro\Shaders\TMP_SDF-Mobile.shader" />
     <None Include="Assets\TextMesh Pro\Shaders\TMP_Sprite.shader" />
     <None Include="Assets\Shaders\StarGlow.shader" />

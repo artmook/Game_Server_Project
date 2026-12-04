@@ -43,6 +43,8 @@ namespace GameServer
         [Tooltip("마지막 도망자가 쓰러진 뒤 결과 화면이 뜨기까지(초)")]
         [SerializeField, Min(0f)] private float endDelay = 1.5f;
         [SerializeField] private string playerTag = "Player";
+        [Tooltip("남은 시간이 이 초 이하가 되면 피버타임 (플레이어 초록 림라이트 + Fever Time! 글자)")]
+        [SerializeField, Min(0f)] private float feverSeconds = 30f;
 
         [Header("나가기 버튼")]
         [Tooltip("결과를 닫고 로비 화면으로 돌아간 뒤 불린다. 따로 할 일이 있으면 여기에 연결한다.")]
@@ -114,6 +116,7 @@ namespace GameServer
 
         private void OnDisable()
         {
+            SetFever(false);
             if (intro != null)
             {
                 intro.IntroStarted -= ResetRound;
@@ -151,6 +154,26 @@ namespace GameServer
                 running = false;
                 EndRound(false, ReasonText("TIME_OVER"), null);   // 서버 규칙: 시간이 다 되면 도망자 승리
             }
+        }
+
+        // ───────────── 피버타임 ─────────────
+
+        // 마지막 feverSeconds초: 서버 게임은 서버 남은 시간, 오프라인은 직접 센 시간으로 판단한다.
+        private void LateUpdate()
+        {
+            bool fever;
+            if (Online)
+                fever = !network.ResultPending && network.RemainingSeconds > 0 && network.RemainingSeconds <= feverSeconds;
+            else
+                fever = running && !ended && remaining > 0f && remaining <= feverSeconds;
+            SetFever(fever);
+        }
+
+        private void SetFever(bool on)
+        {
+            if (FeverTime.Active == on) return;
+            FeverTime.Active = on;
+            if (view != null) view.SetFever(on);
         }
 
         // GameStatusView는 서버 시간·결과를 따로 보여 주는 화면이다. 같은 내용을 여기서 보여 주므로 숨긴다.
