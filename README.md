@@ -138,6 +138,7 @@ Unity `GameServerUnity`(HYH 브랜치)의 게임에 맞춘 규격입니다. 플�
 | (게임 중 AI 호스트가 나감) | `SERVER\|GAME\|AIHOST\|{게임번호}\|{새 호스트ID}` | 남은 방 멤버 |
 | `GAME\|READY` | 게임 씬 준비 완료. 남은 플레이어 전원이 보내면(또는 시작 15초 뒤) → `SERVER\|GAME\|GO\|{게임번호}` | 방 전원 |
 | `GAME\|PLAY` | 시작 연출이 끝남("Start!"). 처음 받은 PLAY부터 제한시간을 센다(없으면 GO 20초 뒤). 응답 없음 | - |
+| `GAME\|WHISTLE` | 도망자의 휘파람(도발), 1.5초 간격 → `SERVER\|GAME\|WHISTLE\|{ID}` (술래는 `NOT_RUNNER`, 연타는 `COOLDOWN`) | 송신자 제외 |
 | (서버 시계, 남은 초가 바뀔 때) | `SERVER\|GAME\|TIME\|{게임번호}\|{남은 초}` | 방 전원 |
 | (게임 중 LEAVE·접속 종료) | `SERVER\|GAME\|OUT\|{게임번호}\|{ID}\|{남은 수}` | 남은 방 멤버 |
 | (승패 결정) | `SERVER\|GAME\|END\|{게임번호}\|{승자ID}\|{RUNNER 또는 TAGGER}\|{이유}` 후 방은 대기 상태 | 방 전원 |

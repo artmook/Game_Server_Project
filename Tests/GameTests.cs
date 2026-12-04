@@ -193,8 +193,17 @@ internal static partial class NetworkTests
             await tagger.ExpectAsync("SERVER|GAME|ERROR|INVALID_TARGET");
             await Expect(r2, "GAME|DIE", "SERVER|GAME|ERROR|NOT_ALLOWED");
             await Expect(tagger, "GAME|MISSION", "SERVER|GAME|ERROR|NOT_RUNNER");
+            // 휘파람(도발): 도망자만, 다른 사람에게 중계, 1.5초 안에 다시 보내면 거부
+            await r2.Connection.SendAsync("GAME|WHISTLE");
+            await All($"SERVER|GAME|WHISTLE|{r2.Id}", tagger, r1);
+            await Expect(r2, "GAME|WHISTLE", "SERVER|GAME|ERROR|COOLDOWN");
+            clock.Advance(TimeSpan.FromSeconds(1.5));
+            await r2.Connection.SendAsync("GAME|WHISTLE");
+            await All($"SERVER|GAME|WHISTLE|{r2.Id}", tagger, r1);
+            await Expect(tagger, "GAME|WHISTLE", "SERVER|GAME|ERROR|NOT_RUNNER");
+            await Expect(r2, "GAME|WHISTLE|1", "SERVER|GAME|ERROR|INVALID_COMMAND");
             await Quiet(a, b, c);
-            pass("도망자 대상 공격 거부(NOT_TAGGER) / 술래 쿨타임·거리·자기·없는 대상 거부 / AI 사망(DIE)·술래 미션 거부");
+            pass("도망자 대상 공격 거부(NOT_TAGGER) / 술래 쿨타임·거리·자기·없는 대상 거부 / AI 사망(DIE)·술래 미션 거부 / 도망자 휘파람 중계·연타 거부");
 
             clock.Advance(TimeSpan.FromSeconds(2));
             await tagger.Connection.SendAsync($"GAME|ATTACK|{r1.Id}");

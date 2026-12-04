@@ -23,6 +23,7 @@ RoomManager.Game (C 게임 로직)
    SERVER|GAME|GO를 보내고 모두 시작 연출을 튼다. GO 전에는 잡기·미션 완료를 받지 않는다(NOT_READY).
    연출이 끝나 "Start!"가 뜨면 클라이언트가 GAME|PLAY를 보내고, 서버는 처음 받은 PLAY부터 5분을 센다(없으면 GO 20초 뒤).
 8. 술래 희망: 대기실에서 ROOM|ROLE로 고른 희망(TAGGER/RUNNER/RANDOM)을 보고 술래를 뽑는다(PickTaggerLocked).
+9. 휘파람: 도망자가 GAME|WHISTLE을 보내면 다른 사람에게 SERVER|GAME|WHISTLE|{ID}를 알린다(1.5초 간격, 술래는 NOT_RUNNER).
 
 AI는 각 클라이언트가 시드로 같은 위치에 배치한 뒤 자기 화면에서만 움직인다.
 서버는 AI 위치를 모르므로 플레이어끼리의 공격만 판정한다.
@@ -51,6 +52,7 @@ public sealed partial class RoomManager
     public static readonly TimeSpan MissionTimeReduction = TimeSpan.FromSeconds(20);        // 쉬운 미션
     public static readonly TimeSpan BonusMissionTimeReduction = TimeSpan.FromSeconds(30);   // 보너스(어려운) 미션
     public static readonly TimeSpan ClockInterval = TimeSpan.FromMilliseconds(200);
+    public static readonly TimeSpan WhistleCooldown = TimeSpan.FromSeconds(1.5);   // 도망자 휘파람(도발) 간격
     public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(15);   // 이 시간 안에 모두 READY가 안 오면 그냥 시작
     public static readonly TimeSpan IntroTimeout = TimeSpan.FromSeconds(20);   // GO 뒤 이 시간 안에 PLAY가 없으면 그냥 센다
     public const int MaxAiIndex = 999;
@@ -92,6 +94,7 @@ public sealed partial class RoomManager
         public double X, Y, Z;
         public long MovedAt;
         public long? AttackedAt;
+        public long? WhistledAt;
     }
 
     private List<Outgoing> ProcessGameLocked(int clientId, string message)
@@ -102,7 +105,7 @@ public sealed partial class RoomManager
         int args = parts.Length - 2;
         bool validShape = command switch
         {
-            "START" or "JUMP" or "DIE" or "READY" or "PLAY" => args == 0,
+            "START" or "JUMP" or "DIE" or "READY" or "PLAY" or "WHISTLE" => args == 0,
             "MISSION" => args == 0 || (args == 1 && parts[2] == "BONUS"),   // GAME|MISSION 또는 GAME|MISSION|BONUS
             "MOVE" => args == 5,
             "AI" or "AISTUN" => args == 1,
@@ -182,6 +185,15 @@ public sealed partial class RoomManager
                     index > MaxAiIndex)
                     return Error("INVALID_VALUE");
                 return [new($"SERVER|GAME|AISTUN|{game.Number}|{index}", others)];
+            }
+            case "WHISTLE":
+            {
+                // 도망자의 휘파람(도발). 다른 사람 화면에서 그 위치에서 소리가 난다. 연타는 막는다.
+                if (clientId == game.TaggerId) return Error("NOT_RUNNER");
+                if (self.WhistledAt is long whistled && time.GetElapsedTime(whistled, now) < WhistleCooldown)
+                    return Error("COOLDOWN");
+                self.WhistledAt = now;
+                return [new($"SERVER|GAME|WHISTLE|{clientId}", others)];
             }
             case "JUMP":
                 return [new($"SERVER|GAME|JUMP|{clientId}", others)];
