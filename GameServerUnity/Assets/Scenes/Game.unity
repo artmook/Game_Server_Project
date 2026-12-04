@@ -24093,7 +24093,7 @@ MonoBehaviour:
   - {fileID: 91307448}
   - {fileID: 264081887}
   spawnScatterRadius: 5
-  aiCount: 30
+  aiCount: 50
   maxPlayers: 4
   startOnPlay: 0
 --- !u!114 &179839930
@@ -241508,8 +241508,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameServer.CharacterPool
   prefab: {fileID: 925373728590068159, guid: a0e56f21eb76ab94c8a6d43faf0236e9, type: 3}
-  defaultCapacity: 30
-  maxSize: 50
+  defaultCapacity: 50
+  maxSize: 60
 --- !u!1 &1811492386
 GameObject:
   m_ObjectHideFlags: 0
