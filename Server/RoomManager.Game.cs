@@ -37,7 +37,7 @@ public sealed partial class RoomManager
     public static readonly TimeSpan AttackCooldown = TimeSpan.FromSeconds(2); // Unity CharacterCombat.cooldown
     // 같은 2초 간격으로 보낸 공격도 네트워크 지연 차이로 조금 빨리 도착할 수 있다.
     public static readonly TimeSpan AttackCooldownTolerance = TimeSpan.FromMilliseconds(200);
-    public const double AttackRange = 3.0;           // Unity CharacterCombat.attackRange
+    public const double AttackRange = 5.0;           // Unity 술래 attackRange(5.5m, 맞은 표면까지)와 맞춘 몸 중심 사이 거리
     // 위치는 주기적으로만 보고되고, Unity는 몸 중심이 아닌 맞은 표면까지 거리를 잰다.
     public const double AttackRangeTolerance = 1.5;
     public const double MaxPlanarSpeed = 8.0;        // 달리기 5m/s + 밀림 여유
