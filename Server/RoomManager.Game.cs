@@ -9,7 +9,8 @@ RoomManager.Game (C 게임 로직)
 4. 게임 중 퇴장·접속 종료는 탈락으로 처리하고 승패를 다시 판정한다.
 5. 술래잡기 규칙: 게임 시작 때 서버가 술래 1명을 뽑아 STARTED에 넣는다. 나머지는 도망자이다.
    - 술래의 공격만 도망자를 잡는다. 도망자의 대상 공격은 NOT_TAGGER로 거부한다.
-   - 도망자는 미션을 하나 끝낼 때마다 GAME|MISSION을 보낸다(한 사람당 최대 3번). 1번마다 남은 시간이 20초 줄어든다.
+   - 도망자는 쉬운 미션을 하나 끝낼 때마다 GAME|MISSION(최대 2번, 20초 단축),
+     보너스(어려운) 미션을 끝내면 GAME|MISSION|BONUS(최대 1번, 30초 단축)를 보낸다.
      나중에 잡히거나 나가도 줄어든 시간은 그대로이다.
    - 제한시간 5분은 서버 시계로 잰다. RunClockAsync가 남은 초가 바뀔 때마다 TIME을 보낸다.
      잡아도 시간은 늘지 않는다.
@@ -44,8 +45,11 @@ public sealed partial class RoomManager
     public const double MaxCoordinate = 10000.0;
     public const double MaxReportedSpeed = 20.0;
     public static readonly TimeSpan GameTimeLimit = TimeSpan.FromMinutes(5); // 잡아도 늘지 않는다.
-    public const int MissionsPerRunner = 3;                    // Unity MissionIntro의 미션 줄 수
-    public static readonly TimeSpan MissionTimeReduction = TimeSpan.FromSeconds(20);
+    public const int MissionsPerRunner = 3;                    // Unity MissionIntro의 미션 줄 수 (쉬운 2 + 보너스 1)
+    public const int EasyMissionsPerRunner = 2;
+    public const int BonusMissionsPerRunner = 1;
+    public static readonly TimeSpan MissionTimeReduction = TimeSpan.FromSeconds(20);        // 쉬운 미션
+    public static readonly TimeSpan BonusMissionTimeReduction = TimeSpan.FromSeconds(30);   // 보너스(어려운) 미션
     public static readonly TimeSpan ClockInterval = TimeSpan.FromMilliseconds(200);
     public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(15);   // 이 시간 안에 모두 READY가 안 오면 그냥 시작
     public static readonly TimeSpan IntroTimeout = TimeSpan.FromSeconds(20);   // GO 뒤 이 시간 안에 PLAY가 없으면 그냥 센다
@@ -74,7 +78,8 @@ public sealed partial class RoomManager
         public int LastSentSeconds { get; set; } = (int)GameTimeLimit.TotalSeconds; // STARTED가 처음 값을 알린다.
         public int AiHostId { get; set; }   // AI를 계산해 위치를 보내는 클라이언트 (게임에 남은 가장 작은 ID)
         public HashSet<int> Alive { get; } = new();
-        public Dictionary<int, int> MissionCounts { get; } = new();   // 도망자별 완료한 미션 수
+        public Dictionary<int, int> MissionCounts { get; } = new();   // 도망자별 완료한 미션 수 (쉬운 + 보너스)
+        public Dictionary<int, int> BonusCounts { get; } = new();     // 도망자별 완료한 보너스 미션 수
         public TimeSpan Reduction { get; set; }                       // 미션으로 줄어든 시간 합
         public Dictionary<int, PlayerState> Players { get; } = new();
 
@@ -97,7 +102,8 @@ public sealed partial class RoomManager
         int args = parts.Length - 2;
         bool validShape = command switch
         {
-            "START" or "JUMP" or "DIE" or "MISSION" or "READY" or "PLAY" => args == 0,
+            "START" or "JUMP" or "DIE" or "READY" or "PLAY" => args == 0,
+            "MISSION" => args == 0 || (args == 1 && parts[2] == "BONUS"),   // GAME|MISSION 또는 GAME|MISSION|BONUS
             "MOVE" => args == 5,
             "AI" or "AISTUN" => args == 1,
             "ACTION" => args == 1,
@@ -185,13 +191,18 @@ public sealed partial class RoomManager
             case "MISSION":
             {
                 // 도망자가 미션 하나를 끝냈다. 남은 시간을 줄이고, 줄어든 TIME은 서버 시계가 알린다.
+                // 쉬운 미션은 한 사람당 2번(20초씩), 보너스(어려운) 미션은 1번(30초) 받는다.
                 if (clientId == game.TaggerId) return Error("NOT_RUNNER");
+                bool bonus = args == 1;
                 int count = game.MissionCounts.GetValueOrDefault(clientId);
-                if (count >= MissionsPerRunner) return Error("ALREADY_DONE");
+                int bonusCount = game.BonusCounts.GetValueOrDefault(clientId);
+                if (bonus ? bonusCount >= BonusMissionsPerRunner : count - bonusCount >= EasyMissionsPerRunner)
+                    return Error("ALREADY_DONE");
                 game.MissionCounts[clientId] = ++count;
-                game.Reduction += MissionTimeReduction;
-                // SERVER|GAME|MISSION|{게임번호}|{ID}|{그 사람의 완료 수}|{한 사람당 미션 수}
-                return [new($"SERVER|GAME|MISSION|{game.Number}|{clientId}|{count}|{MissionsPerRunner}", members.ToArray())];
+                if (bonus) game.BonusCounts[clientId] = bonusCount + 1;
+                game.Reduction += bonus ? BonusMissionTimeReduction : MissionTimeReduction;
+                // SERVER|GAME|MISSION|{게임번호}|{ID}|{그 사람의 완료 수}|{한 사람당 미션 수}|{EASY 또는 BONUS}
+                return [new($"SERVER|GAME|MISSION|{game.Number}|{clientId}|{count}|{MissionsPerRunner}|{(bonus ? "BONUS" : "EASY")}", members.ToArray())];
             }
             default: // ATTACK
             {
