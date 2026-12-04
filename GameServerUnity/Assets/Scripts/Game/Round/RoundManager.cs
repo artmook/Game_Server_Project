@@ -238,7 +238,11 @@ namespace GameServer
             CursorController.Unlock();
             if (view != null)
                 view.ShowResult(taggerWon, reason, names ?? (taggerWon ? TaggerNames() : RunnerNames()));
+            ResultShown?.Invoke(taggerWon);
         }
+
+        // 결과 화면이 뜰 때 알린다(술래 승리면 true). 효과음(GameAudio)이 승리·패배 소리를 고른다.
+        public event System.Action<bool> ResultShown;
 
         // 서버 없이 결과를 보여 줘야 할 때 쓴다.
         public void ShowResult(bool taggerWon, string reason = null)
