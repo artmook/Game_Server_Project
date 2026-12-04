@@ -152,9 +152,11 @@ namespace GameServer
         public event Action<int, int, int> PlayerKilled; // 공격자(0 = AI), 대상, 남은 수
         public event Action<string> RequestFailed;       // 대기실에서 받은 ROOM/GAME 오류 코드
         public event Action<int> RemainingTimeChanged;   // 서버가 알려 준 남은 시간(초)
+        public bool LastMissionWasBonus { get; private set; }   // 방금 받은 MISSION 알림이 보너스 미션인지
         public event Action<int, int, int> MissionReported; // 미션을 끝낸 도망자, 그 사람의 완료 수, 한 사람당 미션 수
         public event Action<GameResult> GameResultReceived; // 서버 END의 승리 팀
         public event Action TaggerHitAI;                    // 다른 화면의 술래가 AI를 때림(서버 AISTUN) — 킬 로그용
+        public event Action<int> RunnerWhistled;           // 다른 도망자의 휘파람(도발) — 그 사람 위치에서 소리를 낸다
 
         // ───────────── 제한시간·미션·결과 ─────────────
         public const string RunnerTeam = "RUNNER";
@@ -488,6 +490,16 @@ namespace GameServer
             Send(bonus ? "GAME|MISSION|BONUS" : "GAME|MISSION");
         }
 
+        // 도망자 휘파람(도발)을 다른 사람에게 알린다. 서버가 1.5초 간격으로 막는다.
+        public void SendWhistle()
+        {
+            if (!InGame || WaitingForGo || MyId == TaggerId || localHealth == null || !localHealth.IsAlive) return;
+            Send("GAME|WHISTLE");
+        }
+
+        // 다른 플레이어 캐릭터 (휘파람 위치 등에 쓴다)
+        public Character GetRemoteCharacter(int id) => remotes.TryGetValue(id, out RemotePlayer r) ? r.Character : null;
+
         // 결과 화면의 확인 버튼. 대기실(방 화면)로 돌아간다.
         public void ConfirmResult() => ResultPending = false;
 
@@ -691,10 +703,14 @@ namespace GameServer
                 {
                     if (ParseInt(p[3]) != CurrentGameId) return;
                     int id = ParseInt(p[4]);
-                    AddLog($"{GetNickname(id)} 미션 완료 ({p[5]}/{p[6]})");
+                    LastMissionWasBonus = p.Length > 7 && p[7] == "BONUS";   // 보너스는 30초, 쉬운 미션은 20초 단축
+                    AddLog($"{GetNickname(id)} 미션 완료 ({p[5]}/{p[6]}{(LastMissionWasBonus ? ", 보너스" : "")})");
                     MissionReported?.Invoke(id, ParseInt(p[5]), ParseInt(p[6]));
                     break;
                 }
+                case "WHISTLE": // SERVER|GAME|WHISTLE|ID — 도망자의 휘파람(도발)
+                    if (InGame) RunnerWhistled?.Invoke(ParseInt(p[3]));
+                    break;
                 case "MOVE": // SERVER|GAME|MOVE|ID|x|y|z|회전|속도
                     if (InGame && remotes.TryGetValue(ParseInt(p[3]), out RemotePlayer mover))
                         mover.Source.SetState(new Vector3(ParseFloat(p[4]), ParseFloat(p[5]), ParseFloat(p[6])),

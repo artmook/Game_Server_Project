@@ -23,7 +23,7 @@ MissionIntro
 8. 미션 구성: 쉬운 미션 2개 + 보너스(어려운) 미션 1개
    - 쉬운 미션: 모든 맵 공통 목록(easyMissions)에서 겹치지 않게 2개
    - 보너스 미션: 지금 맵(씬 이름 Farm / City / Game=해변)의 보너스 목록에서 1개. 주황색 칸으로 표시한다.
-     농장: 밭 위 점프 2번 / 나무 위 3초, 도시: 분수대 3바퀴 / 술래 시야 5초, 해변: 파라솔 밑 점프 1번 / 바위 위 점프 1번.
+     농장: 밭 위 점프 3번 / 나무 위 5초, 도시: 분수대 4바퀴 / 술래 시야 7초, 해변: 파라솔 밑 점프 3번 / 바위 위 점프 2번.
      해도 되고 안 해도 된다. 끝내면 서버에 GAME|MISSION|BONUS를 보내 남은 시간이 30초 줄어든다(쉬운 미션은 20초).
    - 네트워크 게임은 게임 번호로 뽑아 모든 도망자가 같은 미션을 받는다.
 */
@@ -46,10 +46,10 @@ namespace GameServer
         [Header("쉬운 미션 목록 (모든 맵 공통, 모든 클라이언트가 같아야 함) — 이 중 2개")]
         [SerializeField] private MissionDefinition[] easyMissions =
         {
-            new MissionDefinition("점프 5번 하기", MissionGoal.Jump, 5),
-            new MissionDefinition("연속 점프 3번 하기", MissionGoal.ConsecutiveJumps, 3),
-            new MissionDefinition("5초 동안 달리기", MissionGoal.RunSeconds, 5),
-            new MissionDefinition("10초 동안 가만히 있기", MissionGoal.StandStillSeconds, 10),
+            new MissionDefinition("점프 10번 하기", MissionGoal.Jump, 10),
+            new MissionDefinition("연속 점프 5번 하기", MissionGoal.ConsecutiveJumps, 5),
+            new MissionDefinition("10초 동안 달리기", MissionGoal.RunSeconds, 10),
+            new MissionDefinition("15초 동안 가만히 있기", MissionGoal.StandStillSeconds, 15),
         };
         private const int EasyPerGame = 2;
 
@@ -61,20 +61,20 @@ namespace GameServer
                 case "Farm":
                     return new[]
                     {
-                        new MissionDefinition("밭 위에서 점프 2번 하기", MissionGoal.FieldJumps, 2),
-                        new MissionDefinition("나무 위에 올라가서 3초 있기", MissionGoal.TreeStand, 3),
+                        new MissionDefinition("밭 위에서 점프 3번 하기", MissionGoal.FieldJumps, 3),
+                        new MissionDefinition("나무 위에 올라가서 5초 있기", MissionGoal.TreeStand, 5),
                     };
                 case "City":
                     return new[]
                     {
-                        new MissionDefinition("분수대 3바퀴 돌기", MissionGoal.FountainLaps, 3),
-                        new MissionDefinition("술래 시야 안에서 5초 버티기", MissionGoal.TaggerSight, 5),
+                        new MissionDefinition("분수대 4바퀴 돌기", MissionGoal.FountainLaps, 4),
+                        new MissionDefinition("술래 시야 안에서 7초 버티기", MissionGoal.TaggerSight, 7),
                     };
                 case "Game":   // 해변
                     return new[]
                     {
-                        new MissionDefinition("파라솔 밑에서 점프 1번 하기", MissionGoal.ParasolJump, 1),
-                        new MissionDefinition("바위 위에 올라가서 점프 1번 하기", MissionGoal.RockJump, 1),
+                        new MissionDefinition("파라솔 밑에서 점프 3번 하기", MissionGoal.ParasolJump, 3),
+                        new MissionDefinition("바위 위에 올라가서 점프 2번 하기", MissionGoal.RockJump, 2),
                     };
                 default:
                     return Array.Empty<MissionDefinition>();

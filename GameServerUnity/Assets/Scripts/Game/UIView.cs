@@ -176,9 +176,10 @@ namespace GameServer
         }
 
         // 모두가 보는 미션 알림: "○○이 미션을 성공하여 남은 시간이 20초 줄었어요!"
-        public string MissionText(string runnerName) =>
+        public string MissionText(string runnerName, bool bonus = false) =>
             $"<color=#{ColorUtility.ToHtmlStringRGB(killLogRunnerColor)}><noparse>{runnerName}</noparse></color>{SubjectParticle(runnerName)} " +
-            "미션을 성공하여 남은 시간이 20초 줄었어요!";
+            (bonus ? "<color=#FF9E40>보너스</color> 미션을 성공하여 남은 시간이 30초 줄었어요!"
+                   : "미션을 성공하여 남은 시간이 20초 줄었어요!");
 
         // 모두가 보는 잡기 알림: "술래 ○○이 △△을 잡았습니다! 남은 도망자 N명"
         public string CatchText(string taggerName, string runnerName, int runnersLeft)

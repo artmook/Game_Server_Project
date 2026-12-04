@@ -60,7 +60,7 @@ namespace GameServer
 
         private void HandleMissionReported(int id, int done, int total)
         {
-            view.ShowFeed(view.MissionText(network.GetNickname(id)));
+            view.ShowFeed(view.MissionText(network.GetNickname(id), network.LastMissionWasBonus));
         }
 
         // 내 캐릭터(술래)가 처치했을 때 킬 로그를 띄운다: "내 이름 → AI" / "내 이름 → 플레이어".

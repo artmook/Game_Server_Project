@@ -20,11 +20,16 @@ GameAudio (배경음·효과음)
    - 미션 완료      : 내 미션(MissionIntro.MissionCleared), 다른 도망자의 미션(MissionReported)은 작게
    - 시간 경고      : 남은 시간 10초부터 1초마다
    - 승리·패배      : RoundManager.ResultShown (내 역할과 승리 팀으로 판단)
+   - 휘파람         : 도망자가 마우스 왼쪽을 누르면 도발 휘파람(다른 사람에게는 그 위치에서, 1.5초 간격).
+                      또 "Start!"부터 1분마다 살아 있는 도망자 모두의 위치에서 휘파람이 울린다(술래가 찾기 쉽게).
+                      화면 위쪽에 다음 휘파람까지 남은 초(60 → 0)를 보여 주고, 울리면 다시 60부터 줄어든다.
 3. 볼륨: GameAudio.BgmVolume, GameAudio.SfxVolume (0~1, 저장됨). 설정 화면을 만들면 여기에 연결한다.
 */
 
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -38,6 +43,9 @@ namespace GameServer
         private const float FadeSpeed = 1.5f;       // 초당 볼륨 변화
         private const int WarningSeconds = 10;
         private const float SwingMinInterval = 0.4f;   // 휘두르기 소리 최소 간격(초)
+        private const float WhistleCooldown = 1.5f;    // 도발 휘파람 간격(서버와 같다)
+        private const float WhistleInterval = 60f;     // 1분마다 도망자 위치 휘파람
+        private const float WhistleHearDistance = 80f; // 휘파람은 멀리서도 들리게
 
         public static GameAudio Instance { get; private set; }
 
@@ -69,6 +77,10 @@ namespace GameServer
         private RoundManager round;
         private GameManager gameManager;
         private LobbyView lobbyView;
+        private Character localPlayer;
+        private float lastTaunt = -10f;
+        private bool roundActive;          // "Start!" 이후 진행 중
+        private float nextWhistleAt;
 
         // ───────────── 자동 생성 ─────────────
 
@@ -129,12 +141,25 @@ namespace GameServer
             round = FindFirstObjectByType<RoundManager>();
             gameManager = FindFirstObjectByType<GameManager>();
             lobbyView = FindFirstObjectByType<LobbyView>();
+            var input = FindFirstObjectByType<PlayerInputSource>();
+            localPlayer = input != null ? input.GetComponent<Character>() : null;
+            roundActive = false;
+            if (intro != null)
+            {
+                intro.GameplayStarted += HandleGameplayStarted;
+                intro.IntroStarted += HandleIntroStarted;
+            }
             if (intro != null) intro.MissionCleared += HandleLocalMission;
             if (round != null) round.ResultShown += HandleResult;
         }
 
         private void UnbindScene()
         {
+            if (intro != null)
+            {
+                intro.GameplayStarted -= HandleGameplayStarted;
+                intro.IntroStarted -= HandleIntroStarted;
+            }
             if (intro != null) intro.MissionCleared -= HandleLocalMission;
             if (round != null) round.ResultShown -= HandleResult;
             intro = null;
@@ -152,12 +177,14 @@ namespace GameServer
             {
                 network.PlayerKilled -= HandlePlayerKilled;
                 network.MissionReported -= HandleRemoteMission;
+                network.RunnerWhistled -= HandleRemoteWhistle;
             }
             network = value;
             if (network != null)
             {
                 network.PlayerKilled += HandlePlayerKilled;
                 network.MissionReported += HandleRemoteMission;
+                network.RunnerWhistled += HandleRemoteWhistle;
             }
         }
 
@@ -179,6 +206,9 @@ namespace GameServer
 
             UpdateMusic();
             UpdateTimeWarning();
+            UpdateTaunt();
+            UpdatePeriodicWhistle();
+            UpdateWhistleLabel();
         }
 
         private void UpdateMusic()
@@ -219,6 +249,126 @@ namespace GameServer
             if (seconds == lastWarnSecond) return;
             lastWarnSecond = seconds;
             if (seconds >= 1 && seconds <= WarningSeconds) Play("sfx_time_warning", 0.8f);
+        }
+
+        // ───────────── 휘파람 ─────────────
+
+        private void HandleGameplayStarted()
+        {
+            roundActive = true;
+            nextWhistleAt = Time.time + WhistleInterval;
+        }
+
+        private void HandleIntroStarted() => roundActive = false;
+
+        // 지금 내가 살아 있는 도망자로 플레이 중인지
+        private bool LocalRunnerPlaying()
+        {
+            if (!roundActive || GameFlow.ControlsLocked || GameFlow.RoundOver) return false;
+            if (localPlayer == null || !localPlayer.IsAlive) return false;
+            if (Online) return !network.WaitingForGo && network.MyId != network.TaggerId;
+            return intro != null && !intro.IsLocalTagger && gameManager != null && gameManager.IsPlaying;
+        }
+
+        // 도망자가 마우스 왼쪽을 누르면 도발 휘파람. 마우스가 게임에 잠겨 있을 때만(UI 클릭 제외).
+        private void UpdateTaunt()
+        {
+            Mouse mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.wasPressedThisFrame) return;
+            if (Cursor.lockState != CursorLockMode.Locked || !LocalRunnerPlaying()) return;
+            if (Time.unscaledTime - lastTaunt < WhistleCooldown) return;
+            lastTaunt = Time.unscaledTime;
+            Play("sfx_whistle", 0.9f);
+            if (Online) network.SendWhistle();
+        }
+
+        private void HandleRemoteWhistle(int id)
+        {
+            Character c = network != null ? network.GetRemoteCharacter(id) : null;
+            if (c != null) PlayAt("sfx_whistle", c.transform.position, 1f, WhistleHearDistance);
+        }
+
+        // "Start!"부터 1분마다 살아 있는 도망자 모두의 자리에서 휘파람. 모든 화면에서 같은 때(같은 Start!)에 울린다.
+        private void UpdatePeriodicWhistle()
+        {
+            if (!roundActive || GameFlow.RoundOver) return;
+            if (Time.time < nextWhistleAt) return;
+            nextWhistleAt += WhistleInterval;
+            foreach (Character c in FindObjectsByType<Character>(FindObjectsSortMode.None))
+            {
+                if (!c.IsAlive || !c.CompareTag("Player") || IsTagger(c)) continue;
+                if (c == localPlayer) Play("sfx_whistle", 0.8f);
+                else PlayAt("sfx_whistle", c.transform.position, 1f, WhistleHearDistance);
+            }
+        }
+
+        // ───────────── 휘파람 남은 시간 표시 (화면 위쪽) ─────────────
+
+        private GameObject whistleLabelRoot;
+        private TMP_Text whistleLabel;
+        private int shownWhistleSeconds = -1;
+
+        private void UpdateWhistleLabel()
+        {
+            bool show = roundActive && !GameFlow.RoundOver && (!Online || network.InGame);
+            if (!show)
+            {
+                if (whistleLabelRoot != null && whistleLabelRoot.activeSelf) whistleLabelRoot.SetActive(false);
+                shownWhistleSeconds = -1;
+                return;
+            }
+            if (whistleLabelRoot == null) BuildWhistleLabel();
+            if (!whistleLabelRoot.activeSelf) whistleLabelRoot.SetActive(true);
+            int seconds = Mathf.Clamp(Mathf.CeilToInt(nextWhistleAt - Time.time), 0, (int)WhistleInterval);
+            if (seconds == shownWhistleSeconds) return;
+            shownWhistleSeconds = seconds;
+            string color = seconds <= 5 ? "#FF9E40" : "#FFFFFF";
+            whistleLabel.text = $"<size=80%><color=#FFFFFFAA>휘파람까지</color></size>  <color={color}><b>{seconds}</b>초</color>";
+        }
+
+        private void BuildWhistleLabel()
+        {
+            whistleLabelRoot = new GameObject("WhistleTimer", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+            whistleLabelRoot.transform.SetParent(transform, false);
+            var canvas = whistleLabelRoot.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 40;
+            var scaler = whistleLabelRoot.GetComponent<UnityEngine.UI.CanvasScaler>();
+            scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            var bg = new GameObject("Background", typeof(RectTransform), typeof(UnityEngine.UI.Image));
+            bg.transform.SetParent(whistleLabelRoot.transform, false);
+            var bgRt = (RectTransform)bg.transform;
+            bgRt.anchorMin = bgRt.anchorMax = bgRt.pivot = new Vector2(0.5f, 1f);
+            bgRt.anchoredPosition = new Vector2(0f, -170f);   // 남은 시간·피버 글자 아래
+            bgRt.sizeDelta = new Vector2(240f, 40f);
+            var image = bg.GetComponent<UnityEngine.UI.Image>();
+            image.color = new Color(0f, 0f, 0f, 0.45f);
+            image.raycastTarget = false;
+
+            var textGo = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            textGo.transform.SetParent(bg.transform, false);
+            var rt = (RectTransform)textGo.transform;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = rt.offsetMax = Vector2.zero;
+            whistleLabel = textGo.GetComponent<TextMeshProUGUI>();
+            foreach (TMP_Text t in FindObjectsByType<TMP_Text>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                if (t.font != null && t != whistleLabel) { whistleLabel.font = t.font; break; }   // 한글 글꼴
+            whistleLabel.fontSize = 26f;
+            whistleLabel.alignment = TextAlignmentOptions.Center;
+            whistleLabel.color = Color.white;
+            whistleLabel.raycastTarget = false;
+        }
+
+        private bool IsTagger(Character c)
+        {
+            if (RoundRoles.IsTagger(c)) return true;
+            if (c.TryGetComponent(out RoleAppearance look) && look.IsTaggerLook) return true;
+            if (c == localPlayer) return Online ? network.MyId == network.TaggerId : intro != null && intro.IsLocalTagger;
+            return Online && c.TryGetComponent(out RemoteCommandSource r) && r.PlayerId == network.TaggerId;
         }
 
         // ───────────── 버튼·공격 연결 ─────────────
@@ -315,7 +465,7 @@ namespace GameServer
         }
 
         // 위치에서 나는 소리(멀수록 작게). 너무 작아지지 않게 최소 거리를 넉넉히 둔다.
-        public void PlayAt(string name, Vector3 position, float volume = 1f)
+        public void PlayAt(string name, Vector3 position, float volume = 1f, float maxDistance = 45f)
         {
             AudioClip clip = Clip(name);
             if (clip == null) return;
@@ -327,7 +477,7 @@ namespace GameServer
             source.spatialBlend = 1f;
             source.rolloffMode = AudioRolloffMode.Linear;
             source.minDistance = 6f;
-            source.maxDistance = 45f;
+            source.maxDistance = maxDistance;
             source.Play();
             Destroy(go, clip.length + 0.1f);
         }
